@@ -1,4 +1,4 @@
-"""Process BatBase tests with cellpy and post check-up readings back.
+"""Process BatBase tests with cellpy, and read ``.cellpy`` files back.
 
 The results half of Epic M stage M3 (jepegit/cellpy#783). The metadata half,
 ``SupportsMetadataPush.register``, is a different thing: it would push a
@@ -8,13 +8,18 @@ For each BatBase test id:
 
 1. GET ``api/test-experiment/<id>/``. Its ``files`` list (``TestDataFile``)
    says where the raw files are and which cellpy loader reads them
-   (``instrument_loader``).
+   (``effective_instrument_loader``, else ``instrument_loader``).
 2. Map each ``uri`` to a local path (``path_map``; see `parse_path_map`) and
    load the raw files with ``cellpy.get(paths, instrument=loader)``.
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
    (capacity Ah, dc_resistance mOhm, ocv V).
-4. POST them to ``api/test-observation/bulk/`` with a ``source``. BatBase keeps
-   one reading per (test, name, source), so processing again updates.
+4. When a ``.cellpy`` target is set, write that file (callers register it).
+5. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
+   BatBase keeps one reading per (test, name, source), so processing again
+   updates. A failed write skips the post.
+
+``read`` prints summary, steps, or metadata from an existing ``.cellpy`` file.
+It does not write and does not post.
 
 cellpy is imported lazily: this package still does not depend on it at
 runtime. Processing needs cellpy with ``cellpy.utils.readings``.
@@ -22,8 +27,14 @@ runtime. Processing needs cellpy with ``cellpy.utils.readings``.
 
 from __future__ import annotations
 
+import json
+import math
 import os
+import re
+import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
@@ -49,6 +60,8 @@ class ProcessResult:
     readings: list[dict[str, Any]] = field(default_factory=list)
     answer: dict[str, Any] | None = None
     error: str | None = None
+    raw_inputs: list[dict[str, Any]] = field(default_factory=list)
+    cellpy: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -63,6 +76,8 @@ class ProcessResult:
             "readings": self.readings,
             "answer": self.answer,
             "error": self.error,
+            "raw_inputs": self.raw_inputs,
+            "cellpy": self.cellpy,
         }
 
 
@@ -105,6 +120,11 @@ def local_path(uri: str, path_map: list[tuple[str, str]]) -> Path:
     return Path(uri)
 
 
+def _file_loader(row: dict[str, Any]) -> str:
+    """The loader cellpy should use. The effective value wins; never written back."""
+    return (row.get("effective_instrument_loader") or row.get("instrument_loader") or "").strip()
+
+
 def raw_files(test_row: dict[str, Any]) -> tuple[list[str], str | None]:
     """URIs of the test's raw files in BatBase order, and their common loader."""
     files = [
@@ -113,10 +133,24 @@ def raw_files(test_row: dict[str, Any]) -> tuple[list[str], str | None]:
         if isinstance(f, dict) and f.get("kind") == "raw" and (f.get("uri") or "").strip()
     ]
     files.sort(key=lambda f: int(f.get("order") or 0))
-    loaders = {(f.get("instrument_loader") or "").strip() for f in files} - {""}
+    loaders = {_file_loader(f) for f in files} - {""}
     if len(loaders) > 1:
         raise ProcessingError(f"Raw files use different loaders: {sorted(loaders)}")
     return [f["uri"].strip() for f in files], (loaders.pop() if loaders else None)
+
+
+def primary_cellpy_uri(test_row: dict[str, Any]) -> str | None:
+    """URI of the test's primary ``kind=cellpy`` file, or None."""
+    files = [
+        f
+        for f in (test_row.get("files") or [])
+        if isinstance(f, dict)
+        and f.get("kind") == "cellpy"
+        and f.get("is_primary")
+        and (f.get("uri") or "").strip()
+    ]
+    files.sort(key=lambda f: int(f.get("order") or 0))
+    return files[0]["uri"].strip() if files else None
 
 
 def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
@@ -136,6 +170,98 @@ def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
             }
         )
     return items
+
+
+def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, str]:
+    """JSON object of test id → ``.cellpy`` target. Usage errors raise ``ValueError``."""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--cellpy-targets is not JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("--cellpy-targets must be a JSON object")
+    allowed = set(test_ids)
+    found: dict[int, str] = {}
+    seen: dict[str, int] = {}
+    for key, value in payload.items():
+        if not isinstance(key, str) or re.fullmatch(r"[0-9]+", key) is None:
+            raise ValueError(f"target key {key!r} is not an integer")
+        test_id = int(key)
+        if test_id not in allowed:
+            raise ValueError(f"target id {test_id} is not in TEST_IDS")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"target for {test_id} must be a path")
+        target = value.strip()
+        if not target.lower().endswith(".cellpy"):
+            raise ValueError(f"target for {test_id} does not end in .cellpy")
+        previous = seen.get(target)
+        if previous is not None:
+            raise ValueError(f"duplicate target {target!r}")
+        seen[target] = test_id
+        found[test_id] = target
+    return found
+
+
+def read_targets_text(spec: str) -> str:
+    """File contents for ``--cellpy-targets``, or stdin when ``spec`` is ``-``."""
+    if spec == "-":
+        import sys
+
+        return sys.stdin.read()
+    try:
+        return Path(spec).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"--cellpy-targets is unreadable: {exc}") from exc
+
+
+def _utc_stamp(timestamp: float) -> str:
+    moment = datetime.fromtimestamp(timestamp, timezone.utc).replace(microsecond=0)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _file_stamp(path: Path) -> tuple[int, str]:
+    stat = path.stat()
+    return stat.st_size, _utc_stamp(stat.st_mtime)
+
+
+def _distribution_version(name: str) -> str | None:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return None
+
+
+def _producer() -> str:
+    cellpy_version = _distribution_version("cellpy") or "unknown"
+    ours = _distribution_version("cellpy-connectors") or "unknown"
+    return f"cellpy {cellpy_version}; cellpy-connectors {ours}"
+
+
+def _ensure_inside(target: Path, root: Path) -> Path:
+    resolved = target.expanduser().resolve()
+    root_resolved = root.expanduser().resolve()
+    if not resolved.is_relative_to(root_resolved):
+        raise ProcessingError(f"target {resolved} is outside {root_resolved}")
+    return resolved
+
+
+def write_cellpy(cell, target: Path, save: Callable[[Any, Path], None]) -> None:
+    """Write ``cell`` via a same-folder partial file, then replace ``target``.
+
+    On failure the partial file is removed and an existing target is left as it was.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.parent / f".{target.stem}.{os.getpid()}.partial.cellpy"
+    try:
+        save(cell, partial)
+        os.replace(partial, target)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def _default_save(cell, path: Path) -> None:
+    cell.save(path, overwrite=True)
 
 
 def _default_load(paths: list[Path], loader: str):
@@ -162,13 +288,18 @@ def process_test(
     source: str = DEFAULT_SOURCE,
     path_map: list[tuple[str, str]] | None = None,
     dry_run: bool = False,
+    cellpy_target: str | None = None,
+    cellpy_root: Path | None = None,
     load: Callable[[list[Path], str], Any] = _default_load,
     extract: Callable[[Any], Any] = _default_extract,
+    save: Callable[[Any, Path], None] = _default_save,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
-    Never raises for a problem with this test; the result carries ``error``.
-    Auth errors are raised: every other test would fail the same way.
+    When ``cellpy_target`` is set, the loaded cell is written there after a
+    successful extract. A failed write is reported and the readings are not
+    posted. Never raises for a problem with this test; the result carries
+    ``error``. Auth errors are raised: every other test would fail the same way.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
@@ -189,12 +320,533 @@ def process_test(
         missing = [str(p) for p in paths if not p.exists()]
         if missing:
             raise ProcessingError(f"Test {test_id}: file(s) not found here: {', '.join(missing)}")
+        result.raw_inputs = [
+            {"uri": uri, "size": size, "mtime": mtime}
+            for uri, path in zip(uris, paths, strict=True)
+            for size, mtime in [_file_stamp(path)]
+        ]
         cell = load(paths, loader)
         result.readings = readings_payload(test_id, extract(cell))
+        if cellpy_target:
+            destination = local_path(cellpy_target, path_map)
+            if cellpy_root is not None:
+                destination = _ensure_inside(destination, cellpy_root)
+            result.cellpy = {
+                "target": cellpy_target,
+                "path": str(destination),
+                "written": False,
+                "size": None,
+                "mtime": None,
+                "producer": None,
+                "file_format": None,
+            }
+            if not dry_run:
+                try:
+                    write_cellpy(cell, destination, save)
+                except Exception as exc:
+                    result.error = f"{type(exc).__name__}: {exc}"
+                    return result
+                size, mtime = _file_stamp(destination)
+                result.cellpy.update(
+                    written=True,
+                    size=size,
+                    mtime=mtime,
+                    producer=_producer(),
+                    file_format="v9",
+                )
         if result.readings and not dry_run:
             result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
     except BatBaseAuthError:
         raise
     except Exception as exc:  # one bad file must not stop a batch
         result.error = f"{type(exc).__name__}: {exc}"
+    return result
+
+
+# -- read -----------------------------------------------------------------
+
+DEFAULT_SERIES = (
+    "cycle",
+    "discharge_capacity",
+    "charge_capacity",
+    "coulombic_efficiency",
+    "capacity_retention",
+)
+SERIES_SOURCES = {
+    "cycle": "cycle_index",
+    "discharge_capacity": "discharge_capacity_absolute",
+    "charge_capacity": "charge_capacity_absolute",
+    "discharge_capacity_gravimetric": "discharge_capacity_gravimetric",
+    "charge_capacity_gravimetric": "charge_capacity_gravimetric",
+    "discharge_capacity_areal": "discharge_capacity_areal",
+    "charge_capacity_areal": "charge_capacity_areal",
+    "coulombic_efficiency": "coulombic_efficiency",
+    "capacity_retention": "derived",
+}
+WHAT_CHOICES = ("summary", "steps", "meta")
+META_KEYS = (
+    "cell_name",
+    "mass",
+    "mass_unit",
+    "area",
+    "area_unit",
+    "nominal_capacity",
+    "nominal_capacity_unit",
+    "instrument",
+    "raw_file_names",
+    "cycles",
+    "first_test_time",
+    "last_test_time",
+    "cellpy_version",
+    "file_format",
+)
+
+
+def known_series() -> str:
+    return ", ".join(sorted(SERIES_SOURCES))
+
+
+def parse_series(text: str | None, *, what: str) -> tuple[str, ...] | None:
+    """Series names for a summary read. ``None`` when this ``what`` has no series."""
+    if what != "summary":
+        if text:
+            raise ValueError(f"--series is only valid with --what summary, not {what}")
+        return None
+    names = [part.strip() for part in (text.split(",") if text else DEFAULT_SERIES) if part.strip()]
+    if not names:
+        raise ValueError(f"--series is empty; known names: {known_series()}")
+    unknown = [name for name in names if name not in SERIES_SOURCES]
+    if unknown:
+        raise ValueError(f"unknown series {', '.join(unknown)}; known names: {known_series()}")
+    ordered = ["cycle"] + [name for name in names if name != "cycle"]
+    seen: list[str] = []
+    for name in ordered:
+        if name not in seen:
+            seen.append(name)
+    return tuple(seen)
+
+
+def parse_columns(text: str | None) -> tuple[str, ...] | None:
+    if not text:
+        return None
+    names = tuple(part.strip() for part in text.split(",") if part.strip())
+    if not names:
+        raise ValueError("--columns is empty")
+    return names
+
+
+def parse_cycles(spec: str | None) -> Callable[[int], bool] | None:
+    """``1-10,20,50-`` → a predicate. Inclusive, 1-based. ``None`` keeps every cycle."""
+    if spec is None:
+        return None
+    pieces = [part.strip() for part in spec.split(",")]
+    if not pieces or any(not part for part in pieces):
+        raise ValueError(f"bad --cycles {spec!r}; expected 1-10,20,50-")
+    ranges: list[tuple[int, int | None]] = []
+    for part in pieces:
+        try:
+            if part.endswith("-") and part[:-1].isdigit():
+                ranges.append((int(part[:-1]), None))
+            elif "-" in part:
+                start_text, end_text = part.split("-", 1)
+                start, end = int(start_text), int(end_text)
+                if end < start:
+                    raise ValueError
+                ranges.append((start, end))
+            else:
+                ranges.append((int(part), int(part)))
+        except ValueError as exc:
+            raise ValueError(f"bad --cycles {spec!r}; expected 1-10,20,50-") from exc
+
+    def wanted(cycle: int) -> bool:
+        return any(start <= cycle and (end is None or cycle <= end) for start, end in ranges)
+
+    return wanted
+
+
+def parse_max_rows(value: int) -> int:
+    if value < 1:
+        raise ValueError("--max-rows must be at least 1")
+    return value
+
+
+def _default_load_cellpy(path: Path):
+    import cellpy
+
+    return cellpy.get(str(path))
+
+
+def _missing(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return value != value  # NaN / NaT
+    except Exception:
+        return False
+
+
+def _json_scalar(value: Any) -> Any:
+    if _missing(value):
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return value
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        text = isoformat()
+        return text[:-6] + "Z" if text.endswith("+00:00") else text
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if not math.isfinite(number):
+        return None
+    if type(value).__name__.startswith("int"):
+        return int(number)
+    return number
+
+
+def _has_column(frame, name: str) -> bool:
+    return name in list(getattr(frame, "columns", []))
+
+
+def _column_values(frame, name: str) -> list[Any]:
+    return [_json_scalar(value) for value in frame[name]]
+
+
+def _cycle_numbers(frame, what: str) -> list[Any]:
+    for name in ("cycle_index", "cycle") if what == "summary" else ("cycle", "cycle_index"):
+        if _has_column(frame, name):
+            return _column_values(frame, name)
+    index = getattr(frame, "index", None)
+    if index is None:
+        return []
+    return [_json_scalar(value) for value in index]
+
+
+def _unit(cell, kind: str) -> str | None:
+    units = getattr(cell, "cellpy_units", None)
+    if units is None:
+        return None
+    charge = getattr(units, "charge", None)
+    if kind == "charge":
+        return charge
+    if kind == "gravimetric":
+        specific = getattr(units, "specific_gravimetric", None)
+        return f"{charge}/{specific}" if charge and specific else None
+    if kind == "areal":
+        specific = getattr(units, "specific_areal", None)
+        return f"{charge}/{specific}" if charge and specific else None
+    return None
+
+
+def _positive_attr(cell, *names: str) -> bool:
+    data = getattr(cell, "data", None)
+    for obj in (cell, data):
+        if obj is None:
+            continue
+        for name in names:
+            value = getattr(obj, name, None)
+            if _missing(value):
+                continue
+            try:
+                return float(value) > 0
+            except (TypeError, ValueError):
+                return False
+    return False
+
+
+def _frame(cell, what: str):
+    data = getattr(cell, "data", None)
+    if data is None:
+        raise ProcessingError(f"loaded cell has no {what} table")
+    frame = getattr(data, what, None)
+    if frame is None:
+        raise ProcessingError(f"loaded cell has no {what} table")
+    return frame
+
+
+def _select_rows(cycles: list[Any], wanted: Callable[[int], bool] | None, max_rows: int) -> tuple[list[int], bool]:
+    chosen = []
+    for index, cycle in enumerate(cycles):
+        if wanted is not None:
+            if cycle is None:
+                continue
+            try:
+                number = int(cycle)
+            except (TypeError, ValueError):
+                continue
+            if not wanted(number):
+                continue
+        chosen.append(index)
+    truncated = len(chosen) > max_rows
+    return chosen[:max_rows], truncated
+
+
+def _lookup_capacity(cycles: list[Any], capacities: list[Any], cycle: int) -> float | None:
+    for current, capacity in zip(cycles, capacities, strict=False):
+        if current is None or capacity is None:
+            continue
+        try:
+            if int(current) == cycle and float(capacity) > 0:
+                return float(capacity)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _summary_columns(cell, frame, series: tuple[str, ...], retention_ref: int | None) -> tuple[list, dict, int | None, list[str]]:
+    cycles = _cycle_numbers(frame, "summary")
+    absolute = (
+        _column_values(frame, "discharge_capacity_absolute")
+        if _has_column(frame, "discharge_capacity_absolute")
+        else [None] * len(cycles)
+    )
+    ref_cycle = retention_ref
+    warning: list[str] = []
+    ref_capacity = None
+    if ref_cycle is None:
+        for cycle, capacity in zip(cycles, absolute, strict=False):
+            if cycle is None or capacity is None:
+                continue
+            try:
+                if float(capacity) > 0:
+                    ref_cycle = int(cycle)
+                    ref_capacity = float(capacity)
+                    break
+            except (TypeError, ValueError):
+                continue
+    else:
+        ref_capacity = _lookup_capacity(cycles, absolute, ref_cycle)
+        if "capacity_retention" in series and ref_capacity is None:
+            warning.append(f"retention reference cycle {ref_cycle} is missing or has no discharge capacity")
+
+    columns = []
+    data: dict[str, list] = {}
+    for name in series:
+        source = SERIES_SOURCES[name]
+        if name == "cycle":
+            unit = None
+        elif name == "capacity_retention":
+            unit = "%"
+        elif name == "coulombic_efficiency":
+            unit = "%"
+        elif name.endswith("_gravimetric"):
+            unit = _unit(cell, "gravimetric")
+        elif name.endswith("_areal"):
+            unit = _unit(cell, "areal")
+        else:
+            unit = _unit(cell, "charge")
+        columns.append({"name": name, "unit": unit, "source": source})
+        if name == "cycle":
+            data[name] = cycles
+            continue
+        if name == "capacity_retention":
+            data[name] = []
+            continue
+        if name.endswith("_gravimetric") and not _positive_attr(cell, "mass", "active_mass"):
+            warning.append("no active mass: *_gravimetric is null")
+            data[name] = [None] * len(cycles)
+            continue
+        if name.endswith("_areal") and not _positive_attr(cell, "active_electrode_area", "area"):
+            warning.append("no electrode area: *_areal is null")
+            data[name] = [None] * len(cycles)
+            continue
+        if not _has_column(frame, source):
+            warning.append(f"column {source} is missing in this file")
+            data[name] = [None] * len(cycles)
+            continue
+        data[name] = _column_values(frame, source)
+    if "capacity_retention" in series:
+        values = data.get("discharge_capacity")
+        if values is None:
+            values = absolute
+        data["capacity_retention"] = [
+            None if ref_capacity is None or value is None else value / ref_capacity * 100 for value in values
+        ]
+    return columns, data, ref_cycle, warning
+
+
+def _passthrough_columns(frame, names: tuple[str, ...]) -> tuple[list, dict, list[str]]:
+    columns = []
+    data: dict[str, list] = {}
+    warnings: list[str] = []
+    width = len(frame)
+    for name in names:
+        columns.append({"name": name, "unit": None, "source": name})
+        if _has_column(frame, name):
+            data[name] = _column_values(frame, name)
+        else:
+            warnings.append(f"column {name} is missing in this file")
+            data[name] = [None] * width
+    return columns, data, warnings
+
+
+def _step_columns(frame) -> tuple[str, ...]:
+    return tuple(str(name) for name in list(frame.columns))
+
+
+def _meta(cell, path: Path) -> dict[str, Any]:
+    data = getattr(cell, "data", None)
+    units = getattr(cell, "cellpy_units", None)
+    summary = getattr(data, "summary", None) if data is not None else None
+    cycles = _cycle_numbers(summary, "summary") if summary is not None else []
+    times: list[Any] = []
+    if summary is not None and _has_column(summary, "date_time"):
+        times = [_json_scalar(value) for value in summary["date_time"]]
+        times = [value for value in times if value is not None]
+    raw_names = []
+    for item in getattr(data, "raw_data_files", None) or []:
+        raw_names.append(getattr(item, "name", None) or str(item))
+
+    def number(*names: str):
+        for obj in (cell, data):
+            if obj is None:
+                continue
+            for name in names:
+                value = getattr(obj, name, None)
+                if not _missing(value):
+                    return _json_scalar(value)
+        return None
+
+    def unit(name: str):
+        return getattr(units, name, None) if units is not None else None
+
+    meta = {
+        "cell_name": getattr(cell, "cell_name", None),
+        "mass": number("mass", "active_mass"),
+        "mass_unit": unit("mass"),
+        "area": number("active_electrode_area", "area"),
+        "area_unit": unit("area"),
+        "nominal_capacity": number("nominal_capacity", "nom_cap"),
+        "nominal_capacity_unit": unit("nominal_capacity"),
+        "instrument": getattr(cell, "tester", None) or getattr(cell, "instrument", None),
+        "raw_file_names": raw_names,
+        "cycles": len({cycle for cycle in cycles if cycle is not None}) or None,
+        "first_test_time": times[0] if times else None,
+        "last_test_time": times[-1] if times else None,
+        "cellpy_version": _distribution_version("cellpy"),
+        "file_format": _cellpy_file_format(path),
+    }
+    return {key: meta[key] for key in META_KEYS}
+
+
+def _cellpy_file_format(path: Path) -> str | None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            document = json.loads(archive.read("meta.json"))
+    except (OSError, KeyError, json.JSONDecodeError, zipfile.BadZipFile):
+        return None
+    version_number = document.get("cellpy_file_version")
+    return f"v{version_number}" if version_number else None
+
+
+@dataclass
+class ReadResult:
+    """JSON for one ``read`` input."""
+
+    ok: bool
+    error: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    test_id: int | None = None
+    uri: str | None = None
+    path: str | None = None
+    size: int | None = None
+    mtime: str | None = None
+    what: str | None = None
+    columns: list[dict[str, Any]] | None = None
+    data: dict[str, list] | None = None
+    meta: dict[str, Any] | None = None
+    retention_ref_cycle: int | None = None
+    rows: int | None = None
+    truncated: bool | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "ok": self.ok,
+            "error": self.error,
+            "warnings": self.warnings,
+            "test_id": self.test_id,
+            "uri": self.uri,
+            "path": self.path,
+            "size": self.size,
+            "mtime": self.mtime,
+            "what": self.what,
+        }
+        if self.what == "meta":
+            payload["meta"] = self.meta
+            return payload
+        payload["columns"] = self.columns
+        payload["data"] = self.data
+        if self.what == "summary":
+            payload["retention_ref_cycle"] = self.retention_ref_cycle
+        payload["rows"] = self.rows
+        payload["truncated"] = self.truncated
+        return payload
+
+
+def _slice_columns(columns: list[dict], data: dict[str, list], indexes: list[int]) -> dict[str, list]:
+    return {column["name"]: [data[column["name"]][index] for index in indexes] for column in columns}
+
+
+def read_cellpy(
+    path: Path,
+    *,
+    uri: str,
+    test_id: int | None,
+    what: str,
+    series: tuple[str, ...] | None,
+    columns: tuple[str, ...] | None,
+    cycles: Callable[[int], bool] | None,
+    retention_ref: int | None,
+    max_rows: int,
+    load: Callable[[Path], Any] = _default_load_cellpy,
+) -> ReadResult:
+    """Read one ``.cellpy`` file. Does not write and does not call the network."""
+    result = ReadResult(ok=True, test_id=test_id, uri=uri, what=what, path=str(path))
+    if not path.exists():
+        result.ok = False
+        result.error = f"FileNotFoundError: {path} not found"
+        return result
+    try:
+        result.size, result.mtime = _file_stamp(path)
+        cell = load(path)
+        if what == "meta":
+            result.meta = _meta(cell, path)
+            return result
+        frame = _frame(cell, what)
+        warnings: list[str] = []
+        if what == "summary":
+            built, table, ref_cycle, warnings = _summary_columns(cell, frame, series or DEFAULT_SERIES, retention_ref)
+            if columns:
+                extra_columns, extra_table, extra_warnings = _passthrough_columns(frame, columns)
+                built.extend(extra_columns)
+                table.update(extra_table)
+                warnings.extend(extra_warnings)
+            result.retention_ref_cycle = ref_cycle
+            cycle_values = table.get("cycle") or _cycle_numbers(frame, "summary")
+        else:
+            chosen = columns or _step_columns(frame)
+            built, table, warnings = _passthrough_columns(frame, chosen)
+            cycle_values = _cycle_numbers(frame, "steps")
+        indexes, truncated = _select_rows(cycle_values, cycles, max_rows)
+        result.columns = built
+        result.data = _slice_columns(built, table, indexes)
+        result.rows = len(indexes)
+        result.truncated = truncated
+        result.warnings = list(dict.fromkeys(warnings))
+    except Exception as exc:
+        result.ok = False
+        result.error = f"{type(exc).__name__}: {exc}"
+        result.columns = None
+        result.data = None
+        result.meta = None
+        result.rows = None
+        result.truncated = None
+        result.warnings = []
     return result

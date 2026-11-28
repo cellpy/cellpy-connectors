@@ -152,11 +152,47 @@ uv run cellpy connectors batbase process 321 --json                  # one JSON 
 ```
 
 For each test id it reads `api/test-experiment/<id>/`, takes the raw files
-(`kind=raw`, in `order`) and their `instrument_loader`, loads them with
+(`kind=raw`, in `order`) and their loader (`effective_instrument_loader`,
+otherwise `instrument_loader`), loads them with
 `cellpy.get(..., instrument=loader)`, and posts the readings with `--source`
 (default `cellpy-checkup`). Posting again updates the same readings. A test
 with no raw file, no loader or a missing file is reported and the others go
 on; the exit code is 1 if any test failed.
+
+`--cellpy-targets` writes each loaded cell to a path BatBase chooses. The
+file is a JSON object of test id to path (`-` reads it from stdin). A path
+can be a URI; it goes through the same `--path-map` as raw files and must end
+in `.cellpy`. `--cellpy-root` refuses a target that resolves outside that
+directory. The write is a partial file in the same folder, then a replace, so
+a failed run leaves the previous file in place and does not post readings.
+BatBase registers the new `TestDataFile` from the JSON; this command does not.
+
+```bash
+uv run cellpy connectors batbase process 321 --cellpy-targets targets.json --cellpy-root /data/processed --json
+```
+
+`targets.json`:
+
+```json
+{"321": "smb://lab-share/processed/2026/cell.cellpy"}
+```
+
+### Read summary, steps, or metadata
+
+`read` prints one JSON object per `.cellpy` file and writes nothing. `--file`
+needs no token. Test ids look up the primary `kind=cellpy` file on the test.
+
+```bash
+uv run cellpy connectors batbase read --file /data/processed/cell.cellpy --what summary
+uv run cellpy connectors batbase read 321 --what steps --columns cycle,voltage
+uv run cellpy connectors batbase read --file cell.cellpy --what meta
+```
+
+`--series` (summary only) is a small vocabulary in this package:
+`cycle`, `discharge_capacity`, `charge_capacity`, and the `_gravimetric` /
+`_areal` forms, plus `coulombic_efficiency` and `capacity_retention`. Units
+come from the cell. `capacity_retention` is a percent of the first cycle with
+discharge capacity, or of `--retention-ref`.
 
 `CELLPY_BATBASE_TOKEN` takes a bearer token issued elsewhere instead of client
 credentials. BatBase's own worker uses it to run `process` as the user who

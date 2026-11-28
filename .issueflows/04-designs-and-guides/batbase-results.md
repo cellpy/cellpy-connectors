@@ -34,3 +34,15 @@ those values. The metadata adapter already reads the file pointers
   on any test with raw files.
 - Retry POST: the bulk endpoint is an upsert, but generic POST retries are off
   in `ApiClientBase` and stay off.
+
+## Loader, `.cellpy` targets, and `read` (#15)
+
+| Topic | Decision |
+| --- | --- |
+| Loader | `effective_instrument_loader`, else `instrument_loader`. Never sent back on PUT/PATCH. Mixed non-empty loaders are still an error |
+| Who stores the `.cellpy` row | BatBase's worker, from the `cellpy` object in stdout. This CLI does not POST `TestDataFile` |
+| `--cellpy-targets` | JSON object, test id → path, or `-` for stdin. Usage errors exit 2 before any load. Optional `--cellpy-root` refuses a resolved path outside that directory |
+| Write | Same-folder `.<stem>.<pid>.partial.cellpy`, then `os.replace`. Failure deletes the partial, keeps the old file, and does not post readings. A failed post after a good replace leaves `cellpy.written` true |
+| `raw_inputs` | `size` and UTC `mtime` of each raw file actually opened. Present with or without a target. `cellpy` is null when there is no target |
+| `read` | `summary`, `steps`, or `meta` as one JSON object per line. `--file` does not call the API. `TEST_IDS` uses the primary `kind=cellpy` file. Series names and units live in this package (`cellpy_units`, not hard-coded). `read` writes nothing |
+| Partial load | Not available. cellpy v9 `load` always reads raw, steps, and summary (`selector` is ignored), so `read` loads the whole file |

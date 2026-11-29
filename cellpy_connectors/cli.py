@@ -228,14 +228,27 @@ def batbase_process(
 
 @batbase_app.command("read")
 def batbase_read(
-    test_ids: list[int] | None = typer.Argument(None, help="BatBase test ids. Omit when using --file."),
+    test_ids: list[int] | None = typer.Argument(None, help="BatBase test ids. Omit when using --file or --files."),
     file: list[str] | None = typer.Option(None, "--file", help="`.cellpy` URI or path. Repeatable. No API call."),
+    files_json: str | None = typer.Option(
+        None,
+        "--files",
+        help="JSON file of test id to a local .cellpy path. No API call. Row-oriented JSON.",
+    ),
     what: str = typer.Option(..., "--what", help="summary, steps, or meta."),
     series: str | None = typer.Option(None, "--series", help="Summary series, comma-separated. cycle is always included."),
-    columns: str | None = typer.Option(None, "--columns", help="Cellpy column names to pass through, for summary or steps."),
+    columns: str | None = typer.Option(
+        None,
+        "--columns",
+        help="With --files, vocabulary or cellpy columns. Otherwise cellpy columns passed through.",
+    ),
     cycles: str | None = typer.Option(None, "--cycles", help="Cycle filter, e.g. 1-10,20,50-."),
     retention_ref: int | None = typer.Option(None, "--retention-ref", help="Cycle used as 100% capacity. Default: first cycle with discharge capacity."),
-    max_rows: int = typer.Option(10000, "--max-rows", help="Drop rows beyond this and set truncated."),
+    max_rows: int | None = typer.Option(
+        None,
+        "--max-rows",
+        help="Drop rows beyond this and set truncated. Default 10000 for --file and test ids.",
+    ),
     path_map: str | None = typer.Option(
         None,
         "--path-map",
@@ -253,9 +266,11 @@ def batbase_read(
     from cellpy_connectors.batbase_results import (
         PATH_MAP_ENV_VAR,
         ProcessingError,
+        load_files_map,
         local_path,
         parse_columns,
         parse_cycles,
+        parse_files_columns,
         parse_max_rows,
         parse_path_map,
         parse_series,
@@ -267,20 +282,13 @@ def batbase_read(
 
     files = file or []
     ids = test_ids or []
-    if files and ids:
-        raise typer.BadParameter("pass either TEST_IDS or --file, not both")
-    if not files and not ids:
-        raise typer.BadParameter("pass TEST_IDS or --file")
+    modes = sum(bool(item) for item in (files, ids, files_json))
+    if modes > 1:
+        raise typer.BadParameter("pass only one of TEST_IDS, --file, or --files")
+    if modes == 0:
+        raise typer.BadParameter("pass TEST_IDS, --file, or --files")
     if what not in {"summary", "steps", "meta"}:
         raise typer.BadParameter("--what must be summary, steps, or meta", param_hint="--what")
-    try:
-        chosen_series = parse_series(series, what=what)
-        chosen_columns = parse_columns(columns)
-        chosen_cycles = parse_cycles(cycles)
-        row_cap = parse_max_rows(max_rows)
-        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
 
     def emit(result) -> None:
         if as_json:
@@ -289,6 +297,45 @@ def batbase_read(
             typer.echo(f"{result.what}: {result.rows if result.rows is not None else 'meta'} {result.path}")
         else:
             typer.echo(result.error or "failed", err=True)
+
+    if files_json:
+        if series:
+            raise typer.BadParameter("use --columns with --files")
+        try:
+            chosen = parse_files_columns(columns)
+            chosen_cycles = parse_cycles(cycles)
+            row_cap = None if max_rows is None else parse_max_rows(max_rows)
+            targets = load_files_map(files_json)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        failed = 0
+        for test_id, path in targets:
+            result = read_cellpy(
+                path,
+                uri=str(path),
+                test_id=test_id,
+                what=what,
+                series=None,
+                columns=chosen,
+                cycles=chosen_cycles,
+                retention_ref=retention_ref,
+                max_rows=row_cap,
+                layout="rows",
+            )
+            failed += not result.ok
+            emit(result)
+        if failed:
+            raise typer.Exit(code=1)
+        return
+
+    try:
+        chosen_series = parse_series(series, what=what)
+        chosen_columns = parse_columns(columns)
+        chosen_cycles = parse_cycles(cycles)
+        row_cap = parse_max_rows(10000 if max_rows is None else max_rows)
+        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     failed = 0
     if files:

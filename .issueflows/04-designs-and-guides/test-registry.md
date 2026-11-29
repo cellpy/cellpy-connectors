@@ -74,6 +74,14 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_batbase_source.py::test_unreachable_batbase_is_an_empty_layer_via_cellpy | no | | fetch + cellpy null object | #2 | |
 | tests/test_batbase_source.py::test_end_to_end_cell_fetch_meta_applies_batbase_mass | no | | CellpyCell.fetch_meta + adapter | #2 | M2 acceptance, offline |
 | tests/test_batbase_source.py (other 6) | no | | cell_name/external_id/test_name kinds, validation | #2 | skips without cellpy |
+| tests/test_batbase_read.py::test_files_layout_is_row_oriented_and_puts_cycle_first | no | | read_cellpy layout=rows | #18 | string columns, units, list rows, NaN is null |
+| tests/test_batbase_read.py::test_files_layout_retention_cycles_and_no_default_row_cap | no | | read_cellpy layout=rows | #18 | retention, `--cycles`, no 10000 cap |
+| tests/test_batbase_read.py::test_files_layout_warnings_steps_meta_and_bad_files | no | | read_cellpy layout=rows | #18 | missing column, mass, steps, meta, inf, unreadable |
+| tests/test_batbase_read.py::test_load_files_map_keeps_order_and_rejects_a_bad_document | no | | load_files_map | #18 | order and usage errors |
+| tests/test_batbase_read.py::test_cli_files_map_matches_the_batbase_worker_contract | no | | cli batbase read --files | #18 | BatBase argv order; no API; bad path map ignored |
+| tests/test_batbase_read.py::test_cli_files_one_bad_file_still_prints_every_key | no | | cli batbase read --files | #18 | exit 1; every key has a line |
+| tests/test_batbase_read.py::test_cli_files_usage_errors_exit_2_before_load | no | | cli batbase read --files | #18 | exit 2 before load |
+| tests/test_batbase_read.py::test_read_integration_against_pec_multiple_tests | no | | read_cellpy vs cellpy summary | #15 #18 | skips without cellpy and the pec fixture |
 
 **Columns**
 

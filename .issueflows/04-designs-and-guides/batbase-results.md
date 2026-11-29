@@ -44,5 +44,22 @@ those values. The metadata adapter already reads the file pointers
 | `--cellpy-targets` | JSON object, test id → path, or `-` for stdin. Usage errors exit 2 before any load. Optional `--cellpy-root` refuses a resolved path outside that directory |
 | Write | Same-folder `.<stem>.<pid>.partial.cellpy`, then `os.replace`. Failure deletes the partial, keeps the old file, and does not post readings. A failed post after a good replace leaves `cellpy.written` true |
 | `raw_inputs` | `size` and UTC `mtime` of each raw file actually opened. Present with or without a target. `cellpy` is null when there is no target |
-| `read` | `summary`, `steps`, or `meta` as one JSON object per line. `--file` does not call the API. `TEST_IDS` uses the primary `kind=cellpy` file. Series names and units live in this package (`cellpy_units`, not hard-coded). `read` writes nothing |
+| `read` | `summary`, `steps`, or `meta` as one JSON object per line. `--file` does not call the API and prints column-oriented JSON. `TEST_IDS` uses the primary `kind=cellpy` file. `--files` is the BatBase worker contract (row-oriented JSON, no API, no path map); see below. Series names and units live in this package (`cellpy_units`, not hard-coded). `read` writes nothing |
 | Partial load | Not available. cellpy v9 `load` always reads raw, steps, and summary (`selector` is ignored), so `read` loads the whole file |
+
+## `read --files` for the BatBase worker (#18)
+
+BatBase stage 6 writes `{test_id: local path}` and runs
+`read --what … --files … [--columns …] [--cycles …] --json`. It parses every
+stdout line that starts with `{`.
+
+| Topic | Decision |
+| --- | --- |
+| Which shape | Row-oriented JSON only when `--files` is set. `--file` and test ids keep the #15 objects (`columns` as `{name, unit, source}`, `data` as a map, `rows` as a count) |
+| `--columns` | Names in `SERIES_SOURCES` use that vocabulary (units from `cellpy_units`; `coulombic_efficiency` and `capacity_retention` are `%`). Any other name is a raw cellpy column. `--series` is rejected together with `--files` |
+| `cycle` | Moved first when the name is in the selection |
+| Defaults | No `--columns`: summary uses the five-name vocabulary; steps returns every step column, with `cycle` first if that column exists |
+| Rows | List of lists. `NaN` and `inf` become null. No default row cap (`--max-rows` still caps when you pass it). `--file` / test ids still default to 10000 |
+| Failures | One JSON line per key, including `ok: false`. Unreadable map, non-object, non-integer key, bad `--what` / `--cycles` / `--columns` exit 2 before any load |
+| API | `--files` does not build a client, does not read the token, and does not apply the path map. Paths are local paths, not URIs |
+| Partial load | Still out of scope. cellpy v9 reads the whole file |

@@ -12,6 +12,7 @@ from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase_results import (
     META_KEYS,
+    load_files_map,
     parse_cycles,
     parse_series,
     read_cellpy,
@@ -338,8 +339,8 @@ def test_cli_read_auth_error_stops_the_run(monkeypatch):
 @pytest.mark.parametrize(
     "args, message",
     [
-        (["batbase", "read", "--what", "summary"], "TEST_IDS or --file"),
-        (["batbase", "read", "7", "--file", "a.cellpy", "--what", "summary"], "not both"),
+        (["batbase", "read", "--what", "summary"], "TEST_IDS, --file, or --files"),
+        (["batbase", "read", "7", "--file", "a.cellpy", "--what", "summary"], "only one of"),
         (["batbase", "read", "--file", "a.cellpy", "--what", "nope"], "summary, steps, or meta"),
         (["batbase", "read", "--file", "a.cellpy", "--what", "summary", "--cycles", "a-b"], "bad --cycles"),
         (["batbase", "read", "--file", "a.cellpy", "--what", "summary", "--max-rows", "0"], "at least 1"),
@@ -352,6 +353,248 @@ def test_cli_read_usage_errors_exit_2(args, message):
     outcome = CliRunner().invoke(cli.app, args)
     assert outcome.exit_code == 2, outcome.output
     assert message in outcome.output
+
+
+def _rows(path: Path, cell, **kwargs):
+    return read_cellpy(
+        path,
+        uri=str(path),
+        test_id=kwargs.pop("test_id", 25195),
+        what=kwargs.pop("what", "summary"),
+        series=None,
+        columns=kwargs.pop("columns", None),
+        cycles=kwargs.pop("cycles", None),
+        retention_ref=kwargs.pop("retention_ref", None),
+        max_rows=kwargs.pop("max_rows", None),
+        layout="rows",
+        load=lambda _path: cell,
+    )
+
+
+def test_files_layout_is_row_oriented_and_puts_cycle_first(tmp_path):
+    path = tmp_path / "a.cellpy"
+    path.write_bytes(b"not-a-zip")
+    payload = _rows(path, Cell(_summary()), columns=("discharge_capacity", "cycle")).as_dict()
+
+    assert payload["ok"] is True
+    assert payload["error"] is None
+    assert payload["test_id"] == 25195
+    assert payload["columns"] == ["cycle", "discharge_capacity"]
+    assert all(isinstance(name, str) for name in payload["columns"])
+    assert payload["units"] == {"cycle": None, "discharge_capacity": "mAh"}
+    assert payload["rows"] == [[1, 10.0], [2, None], [3, 8.0], [5, 0.0]]
+    assert payload["mtime"].endswith("Z")
+    assert "data" not in payload
+
+    defaults = _rows(path, Cell(_summary())).as_dict()
+    assert defaults["columns"] == [
+        "cycle",
+        "discharge_capacity",
+        "charge_capacity",
+        "coulombic_efficiency",
+        "capacity_retention",
+    ]
+    assert defaults["rows"][0] == [1, 10.0, 11.0, 90.0, 100.0]
+    assert defaults["rows"][2][4] == 80.0
+    assert defaults["units"]["capacity_retention"] == "%"
+
+
+def test_files_layout_retention_cycles_and_no_default_row_cap(tmp_path):
+    path = tmp_path / "a.cellpy"
+    path.write_bytes(b"x")
+    chosen = _rows(
+        path,
+        Cell(_summary()),
+        columns=("capacity_retention",),
+        retention_ref=3,
+    ).as_dict()
+    assert chosen["rows"][0] == [pytest.approx(10 / 8 * 100)]
+
+    missing = _rows(path, Cell(_summary()), columns=("capacity_retention",), retention_ref=9)
+    assert missing.ok
+    assert missing.as_dict()["rows"] == [[None], [None], [None], [None]]
+    assert any("retention reference" in warning for warning in missing.warnings)
+
+    zero = _rows(path, Cell(_summary()), columns=("capacity_retention",), retention_ref=5)
+    assert zero.as_dict()["rows"] == [[None], [None], [None], [None]]
+    assert any("retention reference" in warning for warning in zero.warnings)
+
+    filtered = _rows(path, Cell(_summary()), cycles=parse_cycles("2-3,5")).as_dict()
+    assert [row[0] for row in filtered["rows"]] == [2, 3, 5]
+
+    wide = Frame(
+        {
+            "cycle_index": list(range(1, 10002)),
+            "discharge_capacity_absolute": [1.0] * 10001,
+        }
+    )
+    uncapped = _rows(path, Cell(wide), columns=("cycle",))
+    assert uncapped.rows == 10001
+    assert "truncated" not in uncapped.as_dict()
+    capped = _rows(path, Cell(_summary()), columns=("cycle",), max_rows=2).as_dict()
+    assert capped["rows"] == [[1], [2]]
+    assert capped["truncated"] is True
+
+
+def test_files_layout_warnings_steps_meta_and_bad_files(tmp_path):
+    path = tmp_path / "a.cellpy"
+    path.write_bytes(b"x")
+    missing_name = _rows(path, Cell(_summary()), columns=("date_time", "not_a_column")).as_dict()
+    assert missing_name["ok"] is True
+    assert missing_name["columns"] == ["date_time", "not_a_column"]
+    assert missing_name["rows"][0][0] == "2026-01-01T00:00:00"
+    assert missing_name["rows"][0][1] is None
+    assert any("not_a_column" in warning for warning in missing_name["warnings"])
+
+    light = _rows(path, Cell(_summary(), mass=0), columns=("discharge_capacity_gravimetric",)).as_dict()
+    assert light["rows"] == [[None], [None], [None], [None]]
+    assert "no active mass: *_gravimetric is null" in light["warnings"]
+
+    steps = Frame({"voltage": [3.0, 3.1], "cycle": [1, 2]})
+    step_payload = _rows(path, Cell(steps=steps), what="steps").as_dict()
+    assert step_payload["columns"] == ["cycle", "voltage"]
+    assert step_payload["rows"] == [[1, 3.0], [2, 3.1]]
+
+    meta = _rows(path, Cell(_summary()), what="meta").as_dict()
+    assert meta["columns"] == [] and meta["rows"] == []
+    assert set(meta["meta"]) == set(META_KEYS)
+
+    infinite = Frame({"cycle_index": [1], "discharge_capacity_absolute": [float("inf")]})
+    assert _rows(path, Cell(infinite), columns=("discharge_capacity",)).as_dict()["rows"] == [[None]]
+
+    def explode(cell_path: Path):
+        raise ValueError("not a cellpy file")
+
+    bad = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=4,
+        what="summary",
+        series=None,
+        columns=None,
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+        load=explode,
+    )
+    assert bad.ok is False
+    assert bad.as_dict()["error"] == "ValueError: not a cellpy file"
+    assert bad.as_dict()["mtime"].endswith("Z")
+    assert "columns" not in bad.as_dict()
+
+
+def test_load_files_map_keeps_order_and_rejects_a_bad_document(tmp_path):
+    spec = tmp_path / "files.json"
+    spec.write_text('{"20": "b.cellpy", "3": "a.cellpy"}', encoding="utf-8")
+    assert load_files_map(str(spec)) == ((20, Path("b.cellpy")), (3, Path("a.cellpy")))
+    spec.write_text("[1]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        load_files_map(str(spec))
+    spec.write_text('{"x": "a.cellpy"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="not an integer"):
+        load_files_map(str(spec))
+
+
+def test_cli_files_map_matches_the_batbase_worker_contract(monkeypatch, tmp_path):
+    # Same argv order as BatBase runs.cycling._command.
+    good = tmp_path / "good.cellpy"
+    good.write_bytes(b"x")
+    spec = tmp_path / "files.json"
+    spec.write_text(json.dumps({"25195": str(good)}), encoding="utf-8")
+    before = {path.name for path in tmp_path.iterdir()}
+    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    monkeypatch.setenv("CELLPY_BATBASE_PATH_MAP", "not-a-map")
+    monkeypatch.delenv("CELLPY_BATBASE_URL", raising=False)
+    monkeypatch.delenv("CELLPY_BATBASE_TOKEN", raising=False)
+    _patch_load(monkeypatch, Cell(_summary()))
+    outcome = CliRunner().invoke(
+        cli.app,
+        [
+            "batbase",
+            "read",
+            "--what",
+            "summary",
+            "--files",
+            str(spec),
+            "--columns",
+            "discharge_capacity,cycle",
+            "--cycles",
+            "2-3,5",
+            "--json",
+        ],
+    )
+    lines = [json.loads(line) for line in outcome.stdout.splitlines() if line.startswith("{")]
+    assert outcome.exit_code == 0, outcome.output
+    assert lines[0]["test_id"] == 25195
+    assert lines[0]["ok"] is True and lines[0]["error"] is None
+    assert lines[0]["columns"] == ["cycle", "discharge_capacity"]
+    assert lines[0]["units"]["discharge_capacity"] == "mAh"
+    assert lines[0]["rows"] == [[2, None], [3, 8.0], [5, 0.0]]
+    assert {path.name for path in tmp_path.iterdir()} == before
+
+
+def test_cli_files_one_bad_file_still_prints_every_key(monkeypatch, tmp_path):
+    good = tmp_path / "good.cellpy"
+    good.write_bytes(b"x")
+    missing = tmp_path / "gone.cellpy"
+    spec = tmp_path / "files.json"
+    spec.write_text(json.dumps({"25195": str(good), "25205": str(missing)}), encoding="utf-8")
+    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    _patch_load(monkeypatch, Cell(_summary()))
+    outcome = CliRunner().invoke(
+        cli.app,
+        ["batbase", "read", "--what", "summary", "--files", str(spec), "--json"],
+    )
+    lines = [json.loads(line) for line in outcome.stdout.splitlines() if line.startswith("{")]
+    assert outcome.exit_code == 1, outcome.output
+    assert [line["test_id"] for line in lines] == [25195, 25205]
+    assert [line["ok"] for line in lines] == [True, False]
+    assert "FileNotFoundError" in lines[1]["error"]
+
+
+@pytest.mark.parametrize(
+    "extra, body, message",
+    [
+        ([], None, "unreadable"),
+        ([], "[]", "JSON object"),
+        ([], "{", "not a JSON object"),
+        ([], '{"nope": "x.cellpy"}', "not an integer"),
+        ([], '{"1": 2}', "must be a path"),
+        (["--columns", "bad name"], '{"1": "a.cellpy"}', "bad --columns"),
+        (["--columns", ",".join(f"c{i}" for i in range(41))], '{"1": "a.cellpy"}', "at most 40"),
+        (["--series", "cycle"], '{"1": "a.cellpy"}', "use --columns"),
+        (["--cycles", "nope"], '{"1": "a.cellpy"}', "bad --cycles"),
+        (["--what", "nope"], '{"1": "a.cellpy"}', "summary, steps, or meta"),
+    ],
+)
+def test_cli_files_usage_errors_exit_2_before_load(tmp_path, monkeypatch, extra, body, message):
+    spec = tmp_path / "files.json"
+    if body is not None:
+        spec.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(
+        "cellpy_connectors.batbase_results.read_cellpy",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not load")),
+    )
+    args = ["batbase", "read", "--what", "summary", "--files", str(spec), *extra]
+    if "--what" in extra:
+        args = ["batbase", "read", "--files", str(spec), *extra]
+    outcome = CliRunner().invoke(cli.app, args)
+    assert outcome.exit_code == 2, outcome.output
+    assert message in outcome.output
+
+
+def test_cli_files_combined_with_file_or_test_id_exits_2():
+    both_file = CliRunner().invoke(
+        cli.app,
+        ["batbase", "read", "--file", "a.cellpy", "--files", "f.json", "--what", "summary"],
+    )
+    both_ids = CliRunner().invoke(
+        cli.app,
+        ["batbase", "read", "7", "--files", "f.json", "--what", "summary"],
+    )
+    assert both_file.exit_code == 2 and "only one of" in both_file.output
+    assert both_ids.exit_code == 2 and "only one of" in both_ids.output
 
 
 def test_read_integration_against_pec_multiple_tests(tmp_path):
@@ -399,6 +642,32 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
         nan_ok=True,
     )
     assert read.data["coulombic_efficiency"] == pytest.approx(
+        [None if value != value else float(value) for value in summary["coulombic_efficiency"]],
+        rel=1e-9,
+        nan_ok=True,
+    )
+    rows = read_cellpy(
+        target,
+        uri=str(target),
+        test_id=25195,
+        what="summary",
+        series=None,
+        columns=("cycle", "discharge_capacity", "coulombic_efficiency"),
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+    )
+    assert rows.ok, rows.error
+    payload = rows.as_dict()
+    discharge_at = payload["columns"].index("discharge_capacity")
+    efficiency_at = payload["columns"].index("coulombic_efficiency")
+    assert [row[discharge_at] for row in payload["rows"]] == pytest.approx(
+        [None if value != value else float(value) for value in summary["discharge_capacity_absolute"]],
+        rel=1e-9,
+        nan_ok=True,
+    )
+    assert [row[efficiency_at] for row in payload["rows"]] == pytest.approx(
         [None if value != value else float(value) for value in summary["coulombic_efficiency"]],
         rel=1e-9,
         nan_ok=True,

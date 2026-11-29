@@ -194,6 +194,27 @@ uv run cellpy connectors batbase read --file cell.cellpy --what meta
 come from the cell. `capacity_retention` is a percent of the first cycle with
 discharge capacity, or of `--retention-ref`.
 
+BatBase's worker does not use `--file`. It writes a JSON object of test id to
+a local `.cellpy` path and calls `read` with no token and no path map:
+
+```bash
+uv run cellpy connectors batbase read --what summary --files files.json --columns cycle,discharge_capacity --json
+```
+
+```json
+{"25195": "/data/processed/cell.cellpy"}
+```
+
+Each stdout line is one test. `columns` is a list of names, `units` maps each
+name to a unit or `null`, and `rows` is a list of lists. `cycle` comes first
+when it was requested. `--columns` accepts the vocabulary above and any other
+cellpy column name. Without `--columns`, summary uses
+`cycle,discharge_capacity,charge_capacity,coulombic_efficiency,capacity_retention`,
+and steps returns every step column. A bad `--files` document exits 2 before
+any load. One unreadable file is `ok: false` on that line; the command still
+prints the other lines and exits 1. `--file` and test ids keep the
+column-oriented JSON (`columns` as objects, `data` as a map, `rows` as a count).
+
 `CELLPY_BATBASE_TOKEN` takes a bearer token issued elsewhere instead of client
 credentials. BatBase's own worker uses it to run `process` as the user who
 pressed "Process with cellpy".

@@ -59,7 +59,9 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 
 - `BatBaseClient` exposes `get`/`get_all` (#1). `process` posts check-up
   readings and needs the `write` scope for that; it does not create
-  `TestDataFile` rows. `read` only reads `.cellpy` files.
+  `TestDataFile` rows. `read` only reads `.cellpy` files. `read --files`
+  is the BatBase worker contract (test id → local path, row-oriented JSON,
+  no token). `--file` and test ids keep the column-oriented JSON.
 - `cellpy.metadata_sources` entry point `batbase` → `BatBaseMetadataSource`
   (#2). Read only; no `SupportsMetadataPush`. Journal annotations (mass, area,
   …) await ife-bat/batbase#473 on the API; the mapping already reads them.

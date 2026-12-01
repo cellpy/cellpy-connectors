@@ -143,6 +143,41 @@ def test_cycles_filter_and_max_rows(tmp_path):
     assert capped.data["cycle"] == [1, 2]
 
 
+def test_summary_prefers_cycle_num_over_zero_based_index(tmp_path):
+    """cellpy v9 summaries use cycle_num + a 0-based RangeIndex (#22)."""
+    path = tmp_path / "v9.cellpy"
+    path.write_bytes(b"x")
+    summary = Frame(
+        {
+            "cycle_num": [1, 2, 3, 4, 5, 6],
+            "discharge_capacity_absolute": [0.0, 10.0, 11.0, 12.0, 13.0, 0.002],
+            "charge_capacity_absolute": [1.0, 10.0, 11.0, 12.0, 13.0, 0.0],
+            "coulombic_efficiency": [0.0, 99.0, 98.0, 97.0, 96.0, 0.0],
+        }
+    )
+    # Frame.index defaults to range(n) → [0, 1, …]; must not win over cycle_num.
+    result = _read(path, Cell(summary), series=("cycle", "discharge_capacity"))
+    assert result.ok, result.error
+    assert result.data["cycle"] == [1, 2, 3, 4, 5, 6]
+    cycle_col = next(column for column in result.as_dict()["columns"] if column["name"] == "cycle")
+    assert cycle_col["source"] == "cycle_num"
+    filtered = _read(path, Cell(summary), series=("cycle",), cycles=parse_cycles("2-3"))
+    assert filtered.data["cycle"] == [2, 3]
+    # retention_ref_cycle uses real cycle numbers, not the 0-based index
+    full = _read(path, Cell(summary), series=("cycle", "discharge_capacity", "capacity_retention"))
+    assert full.retention_ref_cycle == 2
+
+
+def test_summary_falls_back_to_cycle_index_when_no_cycle_num(tmp_path):
+    path = tmp_path / "older.cellpy"
+    path.write_bytes(b"x")
+    result = _read(path, Cell(_summary()), series=("cycle",))
+    assert result.ok
+    assert result.data["cycle"] == [1, 2, 3, 5]
+    cycle_col = next(column for column in result.as_dict()["columns"] if column["name"] == "cycle")
+    assert cycle_col["source"] == "cycle_index"
+
+
 def test_missing_and_unreadable_files_fail_their_own_line(tmp_path):
     missing = tmp_path / "gone.cellpy"
     bad = tmp_path / "bad.cellpy"

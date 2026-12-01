@@ -25,7 +25,8 @@ those values. The metadata adapter already reads the file pointers
 | Token | `CELLPY_BATBASE_TOKEN` / `access_token=`: a pre-issued bearer token, used as is, never refreshed. For BatBase's worker, which runs `process` as the requesting user |
 | Not `SupportsMetadataPush` | `register(MetaRecord)` pushes a description; readings are measured values with their own endpoint |
 | cellpy dependency | still lazy: imported only when a test is actually loaded |
-| Cell-level create / append / rebuild (#20) | `plan_ingest(manifest, current)` → `create` / `append` / `rebuild` / `skip`; `load_merged_cell` loads **one raw at a time** (or existing `.cellpy` + new raws) and campaign-`merge`s. Never `cellpy.get([all historical raws])` on the append path. BatBase stores the ingested stamp manifest (`ife-bat/batbase#1247`). Does not wait on jepegit/cellpy#1226 |
+| Cell-level create / append / rebuild (#20, #23) | `plan_ingest(manifest, current)` → `create` / `append` / `rebuild` / `skip`; `load_merged_cell` loads **one raw at a time** (or existing `.cellpy` + new raws) and campaign-`merge`s. Never `cellpy.get([all historical raws])` on the append path. BatBase stores the ingested stamp manifest (`ife-bat/batbase#1247`). `--cellpy-targets` may include ordered `manifest` (create/rebuild) and `delta` (append) URI lists that span sibling tests on the same cell; those URIs are resolved via `path_map`, not only the owner test's `files[]` (#23). Loader still comes from the owner test. Check-up readings are still posted under the owner `test_id` (multi-test attribution is a follow-up). Does not wait on jepegit/cellpy#1226 |
+| Summary cycle column (#22) | `read` looks up `cycle_num`, then `cycle_index`, then `cycle` before the DataFrame index, so cellpy v9 0-based indexes do not leak as cycle numbers |
 
 ## Alternatives rejected
 

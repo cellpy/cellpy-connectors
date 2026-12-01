@@ -178,20 +178,22 @@ def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class CellpyTargetSpec:
-    """Where to write a ``.cellpy`` file, plus optional cell-level ingest (#20)."""
+    """Where to write a ``.cellpy`` file, plus optional cell-level ingest (#20 / #23)."""
 
     target: str
     mode: str | None = None
     existing: str | None = None
     delta_uris: tuple[str, ...] = ()
+    manifest_uris: tuple[str, ...] = ()
 
 
 def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, CellpyTargetSpec]:
     """JSON object of test id → target path or ingest object.
 
-    Legacy values are a path string. Cell-level (#20 / batbase#1247) values are
-    objects: ``{target, mode, existing?, delta?}`` where ``delta`` is a list of
-    raw stamps or uri strings for append.
+    Legacy values are a path string. Cell-level (#20 / #23 / batbase#1247) values
+    are objects: ``{target, mode, existing?, delta?, manifest?}`` where
+    ``delta`` / ``manifest`` are lists of raw stamps or uri strings. Manifest
+    covers create/rebuild across a multi-test cell; delta is the append set.
     """
     try:
         payload = json.loads(text)
@@ -217,6 +219,23 @@ def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, CellpyTarg
     return found
 
 
+def _uris_from_stamp_list(test_id: int, field: str, value: Any) -> tuple[str, ...]:
+    """Parse ``delta`` / ``manifest`` lists of uri strings or stamp objects."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ValueError(f"target for {test_id}: {field} must be a list")
+    uris: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            uris.append(item)
+        elif isinstance(item, dict) and item.get("uri"):
+            uris.append(str(item["uri"]))
+        else:
+            raise ValueError(f"target for {test_id}: {field} items need a uri")
+    return tuple(uris)
+
+
 def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
     if isinstance(value, str):
         target = value.strip()
@@ -239,23 +258,12 @@ def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
     existing = value.get("existing")
     if existing is not None and not isinstance(existing, str):
         raise ValueError(f"target for {test_id}: existing must be a path string or null")
-    delta_uris: list[str] = []
-    delta = value.get("delta")
-    if delta is not None:
-        if not isinstance(delta, list):
-            raise ValueError(f"target for {test_id}: delta must be a list")
-        for item in delta:
-            if isinstance(item, str):
-                delta_uris.append(item)
-            elif isinstance(item, dict) and item.get("uri"):
-                delta_uris.append(str(item["uri"]))
-            else:
-                raise ValueError(f"target for {test_id}: delta items need a uri")
     return CellpyTargetSpec(
         target=target,
         mode=mode,
         existing=existing.strip() if isinstance(existing, str) and existing.strip() else None,
-        delta_uris=tuple(delta_uris),
+        delta_uris=_uris_from_stamp_list(test_id, "delta", value.get("delta")),
+        manifest_uris=_uris_from_stamp_list(test_id, "manifest", value.get("manifest")),
     )
 
 
@@ -508,24 +516,38 @@ def process_test(
         row = client.get(f"test-experiment/{test_id}")
         uris, loader = raw_files(row)
         result.files, result.loader = uris, loader
-        if not uris:
+        # Cell-level create/rebuild may load sibling-test raws from ``manifest``;
+        # append may load sibling ``delta`` URIs (#23). Legacy / no-mode still
+        # needs the owner test's own raw files.
+        using_external_raws = spec is not None and (
+            (spec.mode in ("create", "rebuild") and bool(spec.manifest_uris))
+            or (spec.mode == "append" and bool(spec.delta_uris))
+        )
+        if not uris and not using_external_raws:
             raise ProcessingError(f"Test {test_id} has no raw files in BatBase (add them under Data files).")
         if not loader:
             raise ProcessingError(
                 f"Test {test_id}: its raw files have no instrument_loader (e.g. pec_csv, arbin_res, neware_nda)."
             )
-        paths = [local_path(uri, path_map) for uri in uris]
-        missing = [str(p) for p in paths if not p.exists()]
-        if missing:
-            raise ProcessingError(f"Test {test_id}: file(s) not found here: {', '.join(missing)}")
+        owner_paths = [local_path(uri, path_map) for uri in uris]
+        if uris and not using_external_raws:
+            missing = [str(p) for p in owner_paths if not p.exists()]
+            if missing:
+                raise ProcessingError(f"Test {test_id}: file(s) not found here: {', '.join(missing)}")
+        load_uris, load_paths = _ingest_raws(
+            owner_uris=uris,
+            owner_paths=owner_paths,
+            spec=spec,
+            path_map=path_map,
+        )
         result.raw_inputs = [
             {"uri": uri, "size": size, "mtime": mtime}
-            for uri, path in zip(uris, paths, strict=True)
+            for uri, path in zip(load_uris, load_paths, strict=True)
             for size, mtime in [_file_stamp(path)]
         ]
         cell = _load_for_process(
-            paths,
-            uris,
+            load_paths,
+            load_uris,
             loader,
             spec=spec,
             path_map=path_map,
@@ -572,6 +594,61 @@ def process_test(
     return result
 
 
+def _resolve_uri_paths(
+    wanted: tuple[str, ...] | list[str],
+    *,
+    by_uri: dict[str, Path],
+    path_map: list[tuple[str, str]],
+    label: str,
+) -> tuple[list[str], list[Path]]:
+    """Resolve ``wanted`` URIs via owner ``by_uri`` first, else ``path_map``.
+
+    Sibling-test raws on a multi-test cell are not on the owner experiment's
+    ``files`` list (#23); BatBase still sends them in ``manifest`` / ``delta``.
+    """
+    resolved_uris: list[str] = []
+    resolved_paths: list[Path] = []
+    missing: list[str] = []
+    for uri in wanted:
+        path = by_uri.get(uri)
+        if path is None:
+            try:
+                path = local_path(uri, path_map)
+            except ProcessingError:
+                missing.append(uri)
+                continue
+        if not path.exists():
+            missing.append(uri)
+            continue
+        resolved_uris.append(uri)
+        resolved_paths.append(path)
+    if missing:
+        raise ProcessingError(f"{label} uris not found locally: {missing}")
+    return resolved_uris, resolved_paths
+
+
+def _ingest_raws(
+    *,
+    owner_uris: list[str],
+    owner_paths: list[Path],
+    spec: CellpyTargetSpec | None,
+    path_map: list[tuple[str, str]],
+) -> tuple[list[str], list[Path]]:
+    """URIs/paths actually opened for this process (owner, manifest, or delta)."""
+    by_uri = {uri: path for uri, path in zip(owner_uris, owner_paths, strict=True)}
+    if spec is None or not spec.mode or spec.mode == "skip":
+        return list(owner_uris), list(owner_paths)
+    if spec.mode == "append" and spec.delta_uris:
+        return _resolve_uri_paths(
+            spec.delta_uris, by_uri=by_uri, path_map=path_map, label="append delta"
+        )
+    if spec.mode in ("create", "rebuild") and spec.manifest_uris:
+        return _resolve_uri_paths(
+            spec.manifest_uris, by_uri=by_uri, path_map=path_map, label="ingest manifest"
+        )
+    return list(owner_uris), list(owner_paths)
+
+
 def _load_for_process(
     paths: list[Path],
     uris: list[str],
@@ -583,7 +660,11 @@ def _load_for_process(
     load_cellpy: Callable[[Path], Any],
     merge: Callable[[Any, list[Any]], Any],
 ):
-    """Legacy all-at-once get, or ``load_merged_cell`` when ``spec.mode`` is set."""
+    """Legacy all-at-once get, or ``load_merged_cell`` when ``spec.mode`` is set.
+
+    ``paths`` / ``uris`` are already the files to open for this mode (owner
+    raws, cell ``manifest``, or append ``delta``) — see :func:`_ingest_raws`.
+    """
     if spec is None or not spec.mode:
         return load(paths, loader)
     if spec.mode == "skip":
@@ -597,16 +678,10 @@ def _load_for_process(
             existing = Path(spec.existing)
         if not existing.is_file():
             raise ProcessingError(f"existing .cellpy not found: {spec.existing}")
-        by_uri = {uri: path for uri, path in zip(uris, paths, strict=True)}
-        if spec.delta_uris:
-            raw_paths = [by_uri[u] for u in spec.delta_uris if u in by_uri]
-            if len(raw_paths) != len(spec.delta_uris):
-                missing = [u for u in spec.delta_uris if u not in by_uri]
-                raise ProcessingError(f"append delta uris not on this test: {missing}")
-        else:
-            raw_paths = paths
+        if not paths:
+            raise ProcessingError("append mode needs at least one new raw path.")
         return load_merged_cell(
-            raw_paths,
+            paths,
             loader,
             mode="append",
             existing=existing,
@@ -833,14 +908,33 @@ def _column_values(frame, name: str) -> list[Any]:
     return [_json_scalar(value) for value in frame[name]]
 
 
-def _cycle_numbers(frame, what: str) -> list[Any]:
-    for name in ("cycle_index", "cycle") if what == "summary" else ("cycle", "cycle_index"):
+def _cycle_column(frame, what: str) -> str | None:
+    """Name of the cycle column in ``frame``, if any.
+
+    cellpy v9 summaries store 1-based cycles in ``cycle_num`` and use a 0-based
+    ``RangeIndex`` (#22). Prefer ``cycle_num``, then ``cycle_index`` (older
+    files), then ``cycle``. Steps usually name the column ``cycle``.
+    """
+    names = ("cycle_num", "cycle_index", "cycle") if what == "summary" else ("cycle", "cycle_index", "cycle_num")
+    for name in names:
         if _has_column(frame, name):
-            return _column_values(frame, name)
+            return name
+    return None
+
+
+def _cycle_numbers(frame, what: str) -> list[Any]:
+    name = _cycle_column(frame, what)
+    if name is not None:
+        return _column_values(frame, name)
     index = getattr(frame, "index", None)
     if index is None:
         return []
     return [_json_scalar(value) for value in index]
+
+
+def _cycle_source(frame, what: str) -> str:
+    """Reported ``source`` for the cycle series (actual column, or index fallback)."""
+    return _cycle_column(frame, what) or "index"
 
 
 def _unit(cell, kind: str) -> str | None:
@@ -954,7 +1048,7 @@ def _summary_columns(cell, frame, series: tuple[str, ...], retention_ref: int | 
     columns = []
     data: dict[str, list] = {}
     for name in series:
-        source = SERIES_SOURCES[name]
+        source = _cycle_source(frame, "summary") if name == "cycle" else SERIES_SOURCES[name]
         if name == "cycle":
             unit = None
         elif name == "capacity_retention":
@@ -1095,7 +1189,7 @@ def _batbase_table(
             continue
         if name in SERIES_SOURCES:
             unit, values, notes = _vocabulary_values(cell, frame, name, cycles, width)
-            source = SERIES_SOURCES[name]
+            source = _cycle_source(frame, what) if name == "cycle" else SERIES_SOURCES[name]
         else:
             unit, values, notes = _raw_values(frame, name, width)
             source = name

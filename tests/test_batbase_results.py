@@ -472,6 +472,10 @@ def test_parse_cellpy_targets_accepts_ingest_object():
                 "mode": "append",
                 "existing": "old.cellpy",
                 "delta": [{"uri": "smb://raw/b.csv", "size": 1, "mtime": 2.0}],
+                "manifest": [
+                    {"uri": "smb://raw/a.csv", "size": 1, "mtime": 1.0},
+                    {"uri": "smb://raw/b.csv", "size": 1, "mtime": 2.0},
+                ],
             }
         }
     )
@@ -481,5 +485,105 @@ def test_parse_cellpy_targets_accepts_ingest_object():
             mode="append",
             existing="old.cellpy",
             delta_uris=("smb://raw/b.csv",),
+            manifest_uris=("smb://raw/a.csv", "smb://raw/b.csv"),
         )
     }
+
+
+def test_append_resolves_sibling_delta_via_path_map(tmp_path):
+    """Append must accept delta URIs that belong to a sibling test (#23)."""
+    owner_raw = tmp_path / "Test13310.csv"
+    sibling_raw = tmp_path / "Test13311.csv"
+    existing = tmp_path / "SK05A30027.cellpy"
+    target = tmp_path / ".SK05A30027.run1.tmp.cellpy"
+    owner_raw.write_text("owner")
+    sibling_raw.write_text("sibling")
+    existing.write_bytes(b"old-cellpy")
+
+    client = FakeClient({1: _row(_file(f"smb://raw/{owner_raw.name}"))})
+    loaded_raws: list[list[Path]] = []
+    loaded_cellpy: list[Path] = []
+
+    result = process_test(
+        client,
+        1,
+        path_map=parse_path_map(f"smb://raw={tmp_path}"),
+        cellpy_target=CellpyTargetSpec(
+            target=str(target),
+            mode="append",
+            existing=str(existing),
+            delta_uris=(f"smb://raw/{sibling_raw.name}",),
+        ),
+        load=lambda paths, loader: loaded_raws.append(list(paths)) or "piece",
+        load_cellpy=lambda path: loaded_cellpy.append(path) or "base",
+        merge=lambda base, others: f"{base}+{others[0]}",
+        extract=lambda cell: [FakeReading("ocv", 1.0, "V")],
+        save=_save_bytes(b"merged"),
+    )
+
+    assert result.ok, result.error
+    assert loaded_cellpy == [existing]
+    assert loaded_raws == [[sibling_raw]]
+    assert result.raw_inputs[0]["uri"] == f"smb://raw/{sibling_raw.name}"
+    assert target.read_bytes() == b"merged"
+    assert client.posted
+
+
+def test_create_loads_full_cell_manifest_including_siblings(tmp_path):
+    """Create/rebuild must load every manifest URI, not only the owner test (#23)."""
+    owner_raw = tmp_path / "Test13310.csv"
+    sibling_raw = tmp_path / "Test13311.csv"
+    target = tmp_path / "SK05A30027.cellpy"
+    owner_raw.write_text("owner")
+    sibling_raw.write_text("sibling")
+    owner_uri = f"smb://raw/{owner_raw.name}"
+    sibling_uri = f"smb://raw/{sibling_raw.name}"
+
+    client = FakeClient({1: _row(_file(owner_uri))})
+    loaded_raws: list[list[Path]] = []
+
+    result = process_test(
+        client,
+        1,
+        path_map=parse_path_map(f"smb://raw={tmp_path}"),
+        cellpy_target=CellpyTargetSpec(
+            target=str(target),
+            mode="create",
+            manifest_uris=(owner_uri, sibling_uri),
+        ),
+        load=lambda paths, loader: loaded_raws.append(list(paths)) or paths[0].name,
+        merge=lambda base, others: f"{base}+{others[0]}",
+        extract=lambda cell: [FakeReading("ocv", 1.0, "V")],
+        save=_save_bytes(b"created"),
+    )
+
+    assert result.ok, result.error
+    assert loaded_raws == [[owner_raw], [sibling_raw]]
+    assert [item["uri"] for item in result.raw_inputs] == [owner_uri, sibling_uri]
+    assert target.read_bytes() == b"created"
+
+
+def test_append_still_errors_when_delta_uri_cannot_be_resolved(tmp_path):
+    owner_raw = tmp_path / "a.csv"
+    owner_raw.write_text("a")
+    existing = tmp_path / "old.cellpy"
+    existing.write_bytes(b"old")
+    client = FakeClient({1: _row(_file(str(owner_raw)))})
+    result = process_test(
+        client,
+        1,
+        path_map=[],
+        cellpy_target=CellpyTargetSpec(
+            target=str(tmp_path / "out.cellpy"),
+            mode="append",
+            existing=str(existing),
+            delta_uris=("smb://raw/missing.csv",),
+        ),
+        load=lambda paths, loader: "cell",
+        load_cellpy=lambda path: "base",
+        extract=lambda cell: [],
+        save=_save_bytes(b"x"),
+    )
+    assert not result.ok
+    assert "append delta uris not found locally" in result.error
+    assert "smb://raw/missing.csv" in result.error

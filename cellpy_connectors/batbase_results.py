@@ -10,7 +10,9 @@ For each BatBase test id:
    says where the raw files are and which cellpy loader reads them
    (``effective_instrument_loader``, else ``instrument_loader``).
 2. Map each ``uri`` to a local path (``path_map``; see `parse_path_map`) and
-   load the raw files with ``cellpy.get(paths, instrument=loader)``.
+   load the raw files with ``cellpy.get`` (today still all-at-once via
+   ``_default_load``; cell-level create/append/rebuild helpers are
+   ``plan_ingest`` / ``load_merged_cell`` — #20).
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
    (capacity Ah, dc_resistance mOhm, ocv V).
 4. When a ``.cellpy`` target is set, write that file (callers register it).
@@ -273,6 +275,17 @@ def _default_load(paths: list[Path], loader: str):
     return cellpy.get(target if len(target) > 1 else target[0], instrument=loader)
 
 
+def _default_load_cellpy(path: Path):
+    import cellpy
+
+    return cellpy.get(str(path))
+
+
+def _default_merge(base, others: list[Any]):
+    """Fold ``others`` into ``base`` with campaign merge (renumber cycles)."""
+    return base.merge(others, mode="campaign")
+
+
 def _default_extract(cell):
     try:
         from cellpy.utils.readings import checkup_readings
@@ -281,6 +294,126 @@ def _default_extract(cell):
             "This cellpy has no cellpy.utils.readings; install a cellpy that includes it."
         ) from exc
     return checkup_readings(cell)
+
+
+# -- cell-level create / append / rebuild (#20) ---------------------------
+
+IngestMode = str  # "create" | "append" | "rebuild" | "skip"
+
+
+def _stamp_tuple(stamp: dict[str, Any]) -> tuple[str, int, float]:
+    return (str(stamp["uri"]), int(stamp["size"]), float(stamp["mtime"]))
+
+
+def stamps_match(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """True when uri, size and mtime all match."""
+    return _stamp_tuple(a) == _stamp_tuple(b)
+
+
+def plan_ingest(
+    *,
+    manifest: list[dict[str, Any]] | None,
+    current: list[dict[str, Any]],
+    force: bool = False,
+) -> tuple[IngestMode, list[dict[str, Any]]]:
+    """Decide create / append / rebuild / skip from manifests.
+
+    ``current`` is the full ordered list of raw stamps on disk for the cell.
+    ``manifest`` is what was previously ingested into the ``.cellpy`` file
+    (same shape as ``ProcessResult.raw_inputs``). Append returns only the
+    never-seen stamps (preserving ``current`` order). Rebuild / create return
+    the full ``current`` list — callers must still load them **one file at a
+    time**, never ``cellpy.get([all])``.
+
+    Args:
+        manifest: Previously ingested stamps, or ``None`` / empty when none.
+        current: Current on-disk raw stamps in ingest order.
+        force: Always rebuild from ``current``.
+
+    Returns:
+        ``(mode, stamps_to_load)``. ``stamps_to_load`` is empty when mode is
+        ``skip``.
+
+    Raises:
+        ProcessingError: If ``current`` is empty.
+    """
+    if not current:
+        raise ProcessingError("plan_ingest needs at least one current raw stamp.")
+    if force:
+        return "rebuild", list(current)
+    prior = list(manifest or [])
+    if not prior:
+        return "create", list(current)
+
+    by_uri = {str(s["uri"]): s for s in current}
+    for old in prior:
+        uri = str(old["uri"])
+        now = by_uri.get(uri)
+        if now is None or not stamps_match(old, now):
+            return "rebuild", list(current)
+
+    seen = {str(s["uri"]) for s in prior}
+    new = [s for s in current if str(s["uri"]) not in seen]
+    if not new:
+        return "skip", []
+    return "append", new
+
+
+def load_merged_cell(
+    raw_paths: list[Path],
+    loader: str,
+    *,
+    mode: IngestMode,
+    existing: Path | None = None,
+    load_raw: Callable[[list[Path], str], Any] = _default_load,
+    load_cellpy: Callable[[Path], Any] = _default_load_cellpy,
+    merge: Callable[[Any, list[Any]], Any] = _default_merge,
+) -> Any | None:
+    """Build a cellpy object for create / append / rebuild (never full-list get).
+
+    - **create** / **rebuild**: load each path alone via ``load_raw([path], …)``,
+      then ``merge`` them in order. ``existing`` is ignored.
+    - **append**: load ``existing`` via ``load_cellpy``, then load each new raw
+      alone and ``merge`` onto the base.
+    - **skip**: return ``None`` without loading.
+
+    Args:
+        raw_paths: Paths to load for this mode (full list for create/rebuild,
+            delta only for append). Empty when mode is ``skip``.
+        loader: Instrument loader name passed to ``load_raw``.
+        mode: From :func:`plan_ingest`.
+        existing: Path to the cell's ``.cellpy`` (required for ``append``).
+        load_raw: Injected raw loader (defaults to ``cellpy.get``).
+        load_cellpy: Injected ``.cellpy`` loader.
+        merge: ``merge(base, [other, …])`` → base (defaults to campaign merge).
+
+    Returns:
+        The loaded / merged cellpy object, or ``None`` when ``mode == "skip"``.
+
+    Raises:
+        ProcessingError: Invalid mode / missing paths / missing ``existing``.
+    """
+    if mode == "skip":
+        return None
+    if mode not in ("create", "append", "rebuild"):
+        raise ProcessingError(f"Unknown ingest mode: {mode!r}")
+    if mode == "append":
+        if existing is None:
+            raise ProcessingError("append mode needs an existing .cellpy path.")
+        if not raw_paths:
+            raise ProcessingError("append mode needs at least one new raw path.")
+        cell = load_cellpy(existing)
+        for path in raw_paths:
+            piece = load_raw([path], loader)
+            cell = merge(cell, [piece])
+        return cell
+    if not raw_paths:
+        raise ProcessingError(f"{mode} mode needs at least one raw path.")
+    cell = load_raw([raw_paths[0]], loader)
+    for path in raw_paths[1:]:
+        piece = load_raw([path], loader)
+        cell = merge(cell, [piece])
+    return cell
 
 
 def process_test(

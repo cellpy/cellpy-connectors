@@ -25,6 +25,7 @@ those values. The metadata adapter already reads the file pointers
 | Token | `CELLPY_BATBASE_TOKEN` / `access_token=`: a pre-issued bearer token, used as is, never refreshed. For BatBase's worker, which runs `process` as the requesting user |
 | Not `SupportsMetadataPush` | `register(MetaRecord)` pushes a description; readings are measured values with their own endpoint |
 | cellpy dependency | still lazy: imported only when a test is actually loaded |
+| Cell-level create / append / rebuild (#20) | `plan_ingest(manifest, current)` → `create` / `append` / `rebuild` / `skip`; `load_merged_cell` loads **one raw at a time** (or existing `.cellpy` + new raws) and campaign-`merge`s. Never `cellpy.get([all historical raws])` on the append path. BatBase stores the ingested stamp manifest (`ife-bat/batbase#1247`). Does not wait on jepegit/cellpy#1226 |
 
 ## Alternatives rejected
 

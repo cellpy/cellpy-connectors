@@ -176,8 +176,23 @@ def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
     return items
 
 
-def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, str]:
-    """JSON object of test id → ``.cellpy`` target. Usage errors raise ``ValueError``."""
+@dataclass(frozen=True)
+class CellpyTargetSpec:
+    """Where to write a ``.cellpy`` file, plus optional cell-level ingest (#20)."""
+
+    target: str
+    mode: str | None = None
+    existing: str | None = None
+    delta_uris: tuple[str, ...] = ()
+
+
+def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, CellpyTargetSpec]:
+    """JSON object of test id → target path or ingest object.
+
+    Legacy values are a path string. Cell-level (#20 / batbase#1247) values are
+    objects: ``{target, mode, existing?, delta?}`` where ``delta`` is a list of
+    raw stamps or uri strings for append.
+    """
     try:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -185,7 +200,7 @@ def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, str]:
     if not isinstance(payload, dict):
         raise ValueError("--cellpy-targets must be a JSON object")
     allowed = set(test_ids)
-    found: dict[int, str] = {}
+    found: dict[int, CellpyTargetSpec] = {}
     seen: dict[str, int] = {}
     for key, value in payload.items():
         if not isinstance(key, str) or re.fullmatch(r"[0-9]+", key) is None:
@@ -193,17 +208,55 @@ def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, str]:
         test_id = int(key)
         if test_id not in allowed:
             raise ValueError(f"target id {test_id} is not in TEST_IDS")
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"target for {test_id} must be a path")
+        spec = _parse_one_target(test_id, value)
+        previous = seen.get(spec.target)
+        if previous is not None:
+            raise ValueError(f"duplicate target {spec.target!r}")
+        seen[spec.target] = test_id
+        found[test_id] = spec
+    return found
+
+
+def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
+    if isinstance(value, str):
         target = value.strip()
+        if not target:
+            raise ValueError(f"target for {test_id} must be a path")
         if not target.lower().endswith(".cellpy"):
             raise ValueError(f"target for {test_id} does not end in .cellpy")
-        previous = seen.get(target)
-        if previous is not None:
-            raise ValueError(f"duplicate target {target!r}")
-        seen[target] = test_id
-        found[test_id] = target
-    return found
+        return CellpyTargetSpec(target=target)
+    if not isinstance(value, dict):
+        raise ValueError(f"target for {test_id} must be a path or object")
+    raw_target = value.get("target")
+    if not isinstance(raw_target, str) or not raw_target.strip():
+        raise ValueError(f"target for {test_id} must include a path string 'target'")
+    target = raw_target.strip()
+    if not target.lower().endswith(".cellpy"):
+        raise ValueError(f"target for {test_id} does not end in .cellpy")
+    mode = value.get("mode")
+    if mode is not None and mode not in ("create", "append", "rebuild", "skip"):
+        raise ValueError(f"target for {test_id} has unknown mode {mode!r}")
+    existing = value.get("existing")
+    if existing is not None and not isinstance(existing, str):
+        raise ValueError(f"target for {test_id}: existing must be a path string or null")
+    delta_uris: list[str] = []
+    delta = value.get("delta")
+    if delta is not None:
+        if not isinstance(delta, list):
+            raise ValueError(f"target for {test_id}: delta must be a list")
+        for item in delta:
+            if isinstance(item, str):
+                delta_uris.append(item)
+            elif isinstance(item, dict) and item.get("uri"):
+                delta_uris.append(str(item["uri"]))
+            else:
+                raise ValueError(f"target for {test_id}: delta items need a uri")
+    return CellpyTargetSpec(
+        target=target,
+        mode=mode,
+        existing=existing.strip() if isinstance(existing, str) and existing.strip() else None,
+        delta_uris=tuple(delta_uris),
+    )
 
 
 def read_targets_text(spec: str) -> str:
@@ -423,11 +476,13 @@ def process_test(
     source: str = DEFAULT_SOURCE,
     path_map: list[tuple[str, str]] | None = None,
     dry_run: bool = False,
-    cellpy_target: str | None = None,
+    cellpy_target: str | CellpyTargetSpec | None = None,
     cellpy_root: Path | None = None,
     load: Callable[[list[Path], str], Any] = _default_load,
     extract: Callable[[Any], Any] = _default_extract,
     save: Callable[[Any, Path], None] = _default_save,
+    load_cellpy: Callable[[Path], Any] = _default_load_cellpy,
+    merge: Callable[[Any, list[Any]], Any] = _default_merge,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
@@ -435,12 +490,20 @@ def process_test(
     successful extract. A failed write is reported and the readings are not
     posted. Never raises for a problem with this test; the result carries
     ``error``. Auth errors are raised: every other test would fail the same way.
+
+    A :class:`CellpyTargetSpec` with ``mode`` uses :func:`load_merged_cell`
+    (create / append / rebuild) instead of loading every raw in one ``get``.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
     result = ProcessResult(test_id=test_id)
     if path_map is None:
         path_map = parse_path_map(os.environ.get(PATH_MAP_ENV_VAR))
+    spec = (
+        CellpyTargetSpec(target=cellpy_target)
+        if isinstance(cellpy_target, str)
+        else cellpy_target
+    )
     try:
         row = client.get(f"test-experiment/{test_id}")
         uris, loader = raw_files(row)
@@ -460,14 +523,25 @@ def process_test(
             for uri, path in zip(uris, paths, strict=True)
             for size, mtime in [_file_stamp(path)]
         ]
-        cell = load(paths, loader)
+        cell = _load_for_process(
+            paths,
+            uris,
+            loader,
+            spec=spec,
+            path_map=path_map,
+            load=load,
+            load_cellpy=load_cellpy,
+            merge=merge,
+        )
+        if cell is None:
+            raise ProcessingError(f"Test {test_id}: ingest mode skip with nothing to write.")
         result.readings = readings_payload(test_id, extract(cell))
-        if cellpy_target:
-            destination = local_path(cellpy_target, path_map)
+        if spec is not None:
+            destination = local_path(spec.target, path_map)
             if cellpy_root is not None:
                 destination = _ensure_inside(destination, cellpy_root)
             result.cellpy = {
-                "target": cellpy_target,
+                "target": spec.target,
                 "path": str(destination),
                 "written": False,
                 "size": None,
@@ -496,6 +570,58 @@ def process_test(
     except Exception as exc:  # one bad file must not stop a batch
         result.error = f"{type(exc).__name__}: {exc}"
     return result
+
+
+def _load_for_process(
+    paths: list[Path],
+    uris: list[str],
+    loader: str,
+    *,
+    spec: CellpyTargetSpec | None,
+    path_map: list[tuple[str, str]],
+    load: Callable[[list[Path], str], Any],
+    load_cellpy: Callable[[Path], Any],
+    merge: Callable[[Any, list[Any]], Any],
+):
+    """Legacy all-at-once get, or ``load_merged_cell`` when ``spec.mode`` is set."""
+    if spec is None or not spec.mode:
+        return load(paths, loader)
+    if spec.mode == "skip":
+        return None
+    if spec.mode == "append":
+        if not spec.existing:
+            raise ProcessingError("append mode needs existing .cellpy path in targets.")
+        existing = local_path(spec.existing, path_map)
+        if not existing.is_file():
+            # existing may already be a local path from BatBase.
+            existing = Path(spec.existing)
+        if not existing.is_file():
+            raise ProcessingError(f"existing .cellpy not found: {spec.existing}")
+        by_uri = {uri: path for uri, path in zip(uris, paths, strict=True)}
+        if spec.delta_uris:
+            raw_paths = [by_uri[u] for u in spec.delta_uris if u in by_uri]
+            if len(raw_paths) != len(spec.delta_uris):
+                missing = [u for u in spec.delta_uris if u not in by_uri]
+                raise ProcessingError(f"append delta uris not on this test: {missing}")
+        else:
+            raw_paths = paths
+        return load_merged_cell(
+            raw_paths,
+            loader,
+            mode="append",
+            existing=existing,
+            load_raw=load,
+            load_cellpy=load_cellpy,
+            merge=merge,
+        )
+    return load_merged_cell(
+        paths,
+        loader,
+        mode=spec.mode,
+        load_raw=load,
+        load_cellpy=load_cellpy,
+        merge=merge,
+    )
 
 
 # -- read -----------------------------------------------------------------

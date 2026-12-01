@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase_results import (
+    CellpyTargetSpec,
     ProcessingError,
     local_path,
     parse_cellpy_targets,
@@ -458,4 +459,27 @@ def test_cli_unreadable_targets_exit_2(monkeypatch, tmp_path):
 
 
 def test_parse_cellpy_targets_accepts_integer_keys():
-    assert parse_cellpy_targets('{"12": "a.cellpy"}', [12]) == {12: "a.cellpy"}
+    assert parse_cellpy_targets('{"12": "a.cellpy"}', [12]) == {
+        12: CellpyTargetSpec(target="a.cellpy")
+    }
+
+
+def test_parse_cellpy_targets_accepts_ingest_object():
+    text = json.dumps(
+        {
+            "12": {
+                "target": "out.cellpy",
+                "mode": "append",
+                "existing": "old.cellpy",
+                "delta": [{"uri": "smb://raw/b.csv", "size": 1, "mtime": 2.0}],
+            }
+        }
+    )
+    assert parse_cellpy_targets(text, [12]) == {
+        12: CellpyTargetSpec(
+            target="out.cellpy",
+            mode="append",
+            existing="old.cellpy",
+            delta_uris=("smb://raw/b.csv",),
+        )
+    }

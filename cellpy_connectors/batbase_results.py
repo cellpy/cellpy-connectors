@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 from urllib.parse import unquote, urlparse
 
@@ -75,6 +76,7 @@ class ProcessResult:
     error: str | None = None
     raw_inputs: list[dict[str, Any]] = field(default_factory=list)
     cellpy: dict[str, Any] | None = None
+    companion_results: list["ProcessResult"] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -308,6 +310,7 @@ class CellpyTargetSpec:
     existing: str | None = None
     delta_uris: tuple[str, ...] = ()
     manifest_uris: tuple[str, ...] = ()
+    readings_tests: dict[int, tuple[str, ...]] | None = None
 
 
 def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, CellpyTargetSpec]:
@@ -359,6 +362,22 @@ def _uris_from_stamp_list(test_id: int, field: str, value: Any) -> tuple[str, ..
     return tuple(uris)
 
 
+def _parse_readings_tests(test_id: int, value: Any) -> dict[int, tuple[str, ...]] | None:
+    """Parse ``readings_tests`` mapping ``{exp_id: [raw_uri, ...]}`` (batbase#1259)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"target for {test_id}: readings_tests must be an object")
+    out: dict[int, tuple[str, ...]] = {}
+    for key, raw_uris in value.items():
+        if not isinstance(key, str) or re.fullmatch(r"[0-9]+", key) is None:
+            raise ValueError(f"target for {test_id}: readings_tests key {key!r} is not an integer")
+        if not isinstance(raw_uris, list) or not all(isinstance(u, str) and u.strip() for u in raw_uris):
+            raise ValueError(f"target for {test_id}: readings_tests[{key!r}] must be a list of URIs")
+        out[int(key)] = tuple(u.strip() for u in raw_uris)
+    return out
+
+
 def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
     if isinstance(value, str):
         target = value.strip()
@@ -387,6 +406,7 @@ def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
         existing=existing.strip() if isinstance(existing, str) and existing.strip() else None,
         delta_uris=_uris_from_stamp_list(test_id, "delta", value.get("delta")),
         manifest_uris=_uris_from_stamp_list(test_id, "manifest", value.get("manifest")),
+        readings_tests=_parse_readings_tests(test_id, value.get("readings_tests")),
     )
 
 
@@ -548,6 +568,161 @@ def _default_open_built(path: Path):
     return cell
 
 
+class _CellSlice:
+    """Lightweight per-experiment view over a loaded multi-test ``CellpyCell``."""
+
+    def __init__(self, parent, steps, summary, raw) -> None:
+        self._parent = parent
+        self.data = SimpleNamespace(
+            steps=steps,
+            summary=summary,
+            raw=raw,
+            raw_units=parent.data.raw_units,
+        )
+
+    def unit_scaler_from_raw(self, *args, **kwargs):
+        return self._parent.unit_scaler_from_raw(*args, **kwargs)
+
+
+def _norm_path_key(raw_path: str) -> str:
+    try:
+        return Path(raw_path).resolve().as_posix().lower()
+    except OSError:
+        return Path(raw_path).as_posix().lower()
+
+
+def _uri_basename(uri: str) -> str:
+    parsed = urlparse(uri)
+    raw = unquote(parsed.path) if parsed.scheme and len(parsed.scheme) > 1 else uri
+    return Path(raw.replace("\\", "/")).name
+
+
+def _match_compact_test_ids(
+    raw_data_files: list[Any],
+    readings_tests: dict[int, tuple[str, ...]],
+    path_map: list[tuple[str, str]],
+) -> dict[int, list[int]]:
+    """Map each BatBase ``exp_id`` to the compact ``test_id`` indices in ``raw_data_files``."""
+    by_resolved: dict[str, int] = {}
+    by_name: dict[str, list[int]] = {}
+    for idx, fid in enumerate(raw_data_files or []):
+        full_name = getattr(fid, "full_name", None) or ""
+        name = getattr(fid, "name", None) or full_name
+        if full_name:
+            by_resolved[_norm_path_key(str(full_name))] = idx
+        base = Path(str(name).replace("\\", "/")).name
+        if base:
+            by_name.setdefault(base, []).append(idx)
+
+    matched: dict[int, list[int]] = {}
+    for exp_id, uris in readings_tests.items():
+        tids: list[int] = []
+        for uri in uris:
+            found: int | None = None
+            try:
+                resolved = _norm_path_key(str(local_path(uri, path_map)))
+                found = by_resolved.get(resolved)
+            except ProcessingError:
+                found = None
+            if found is not None:
+                tids.append(found)
+                continue
+            candidates = by_name.get(_uri_basename(uri)) or []
+            tids.extend(candidates)
+        matched[exp_id] = sorted(set(tids))
+    return matched
+
+
+def _read_last_raw_by_test_id(
+    path: Path,
+    needed_tids: set[int],
+    columns: list[str],
+) -> dict[int, Any]:
+    """Read only the last raw row per compact ``test_id`` from ``raw.parquet``."""
+    import pyarrow.parquet as pq
+    from cellpy.readers.cellpy_file.format import V9_RAW_PARQUET
+
+    if not needed_tids:
+        return {}
+    out: dict[int, Any] = {}
+    with zipfile.ZipFile(path) as archive, archive.open(V9_RAW_PARQUET) as handle:
+        parquet = pq.ParquetFile(handle)
+        schema_names = list(parquet.schema_arrow.names)
+        if "test_id" not in schema_names:
+            groups = [
+                i
+                for i in range(parquet.metadata.num_row_groups)
+                if parquet.metadata.row_group(i).num_rows
+            ]
+            if groups and 0 in needed_tids:
+                table = parquet.read_row_group(groups[-1])
+                tail = table.slice(table.num_rows - 1).to_pandas()
+                out[0] = tail.reindex(columns=columns)
+            return out
+
+        read_cols = [c for c in ("test_id", "cycle_num", "potential", "current") if c in schema_names]
+        tid_col_idx = schema_names.index("test_id")
+        for g in range(parquet.metadata.num_row_groups):
+            rg = parquet.metadata.row_group(g)
+            if not rg.num_rows:
+                continue
+            stats = rg.column(tid_col_idx).statistics
+            if stats is not None and stats.has_min_max:
+                lo, hi = stats.min, stats.max
+                if not any(lo <= tid <= hi for tid in needed_tids):
+                    continue
+            df = parquet.read_row_group(g, columns=read_cols).to_pandas()
+            sub = df[df["test_id"].isin(needed_tids)]
+            if sub.empty:
+                continue
+            for tid, group in sub.groupby("test_id", sort=False):
+                out[int(tid)] = group.iloc[[-1]].reindex(columns=columns)
+    return out
+
+
+def _default_open_built_slices(
+    path: Path,
+    readings_tests: dict[int, tuple[str, ...]],
+    path_map: list[tuple[str, str]],
+) -> dict[int, Any]:
+    """Open a streamed cell-level ``.cellpy`` and slice steps/summary/last raw per test (batbase#1259)."""
+    import cellpy
+
+    cell = cellpy.get(str(path), load_raw=False)
+    exp_tids = _match_compact_test_ids(cell.data.raw_data_files, readings_tests, path_map)
+    needed_tids = {max(tids) for tids in exp_tids.values() if tids}
+    columns = list(cell.data.raw.columns)
+    last_raw_by_tid = _read_last_raw_by_test_id(path, needed_tids, columns)
+    empty_raw = cell.data.raw.iloc[0:0]
+
+    steps = cell.data.steps
+    summary = cell.data.summary
+    slices: dict[int, Any] = {}
+    for exp_id, tids in exp_tids.items():
+        if not tids:
+            slices[exp_id] = None
+            continue
+        if steps is not None and "test_id" in steps.columns:
+            exp_steps = steps[steps["test_id"].isin(tids)]
+        else:
+            exp_steps = steps
+        if summary is not None and "test_id" in summary.columns:
+            exp_summary = summary[summary["test_id"].isin(tids)]
+        elif (
+            summary is not None
+            and exp_steps is not None
+            and "cycle_num" in exp_steps.columns
+            and "cycle_num" in summary.columns
+        ):
+            exp_cycles = set(exp_steps["cycle_num"].unique())
+            exp_summary = summary[summary["cycle_num"].isin(exp_cycles)]
+        else:
+            exp_summary = summary
+        exp_raw = last_raw_by_tid.get(max(tids), empty_raw)
+        slices[exp_id] = _CellSlice(cell, exp_steps, exp_summary, exp_raw)
+    return slices
+
+
 def _default_extract(cell):
     try:
         from cellpy.utils.readings import checkup_readings
@@ -705,6 +880,9 @@ def process_test(
     build: Callable[..., None] = _default_build,
     append: Callable[..., list[str]] = _default_append,
     open_built: Callable[[Path], Any] = _default_open_built,
+    open_built_slices: Callable[
+        [Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]
+    ] = _default_open_built_slices,
     stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
@@ -809,21 +987,67 @@ def process_test(
                 )
                 if metadata.meta:
                     stamp(built, metadata.meta)
-                result.readings = readings_payload(test_id, extract(open_built(built)))
+                if spec is not None and spec.readings_tests:
+                    slices = open_built_slices(built, spec.readings_tests, path_map)
+                    owner_uris = spec.readings_tests.get(test_id)
+                    owner_slice = slices.get(test_id)
+                    if owner_uris and owner_slice is None:
+                        raise ProcessingError(
+                            f"Test {test_id}: none of its raw files matched the built .cellpy file."
+                        )
+                    result.readings = (
+                        readings_payload(test_id, extract(owner_slice))
+                        if owner_slice is not None
+                        else []
+                    )
+                    for exp_id, exp_uris in spec.readings_tests.items():
+                        if exp_id == test_id:
+                            continue
+                        comp = ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader)
+                        comp_slice = slices.get(exp_id)
+                        if exp_uris and comp_slice is None:
+                            comp.error = (
+                                f"Test {exp_id}: none of its raw files matched the built .cellpy file."
+                            )
+                        elif comp_slice is not None:
+                            try:
+                                comp.readings = readings_payload(exp_id, extract(comp_slice))
+                            except Exception as exc:
+                                comp.error = f"{type(exc).__name__}: {exc}"
+                        result.companion_results.append(comp)
+                else:
+                    result.readings = readings_payload(test_id, extract(open_built(built)))
                 if destination is not None:
                     _record_target(result, spec, destination)
                     if not dry_run:
                         try:
                             os.replace(built, destination)
                         except Exception as exc:
+                            result.companion_results.clear()
                             result.error = f"{type(exc).__name__}: {exc}"
                             return result
                         _record_written(result, destination)
-        if result.readings and not dry_run:
-            result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
+        if not dry_run:
+            if result.readings:
+                try:
+                    result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
+                except BatBaseAuthError:
+                    raise
+                except Exception as exc:
+                    result.error = f"{type(exc).__name__}: {exc}"
+            for comp in result.companion_results:
+                if comp.error or not comp.readings:
+                    continue
+                try:
+                    comp.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": comp.readings})
+                except BatBaseAuthError:
+                    raise
+                except Exception as exc:
+                    comp.error = f"{type(exc).__name__}: {exc}"
     except BatBaseAuthError:
         raise
     except Exception as exc:  # one bad file must not stop a batch
+        result.companion_results.clear()
         result.error = f"{type(exc).__name__}: {exc}"
     return result
 

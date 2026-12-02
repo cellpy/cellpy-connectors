@@ -210,18 +210,19 @@ def batbase_process(
         except ConnectorError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(code=1) from exc
-        failed += not result.ok
-        if as_json:
-            typer.echo(json.dumps(result.as_dict(), ensure_ascii=False))
-        elif result.ok:
-            values = ", ".join(f"{r['name']}={r['value']:.6g} {r['unit']}" for r in result.readings) or "no readings"
-            action = "would post" if dry_run else "posted"
-            wrote = ""
-            if result.cellpy and result.cellpy.get("written"):
-                wrote = f" wrote {result.cellpy['path']}"
-            typer.echo(f"test {test_id}: {action} {values}{wrote}")
-        else:
-            typer.echo(f"test {test_id}: {result.error}", err=True)
+        for item in (result, *result.companion_results):
+            failed += not item.ok
+            if as_json:
+                typer.echo(json.dumps(item.as_dict(), ensure_ascii=False))
+            elif item.ok:
+                values = ", ".join(f"{r['name']}={r['value']:.6g} {r['unit']}" for r in item.readings) or "no readings"
+                action = "would post" if dry_run else "posted"
+                wrote = ""
+                if item.cellpy and item.cellpy.get("written"):
+                    wrote = f" wrote {item.cellpy['path']}"
+                typer.echo(f"test {item.test_id}: {action} {values}{wrote}")
+            else:
+                typer.echo(f"test {item.test_id}: {item.error}", err=True)
     if failed:
         raise typer.Exit(code=1)
 

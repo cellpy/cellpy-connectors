@@ -28,7 +28,10 @@ cd cellpy
 uv pip install -e ../cellpy-connectors
 ```
 
-Do not commit a `[tool.uv.sources]` path override.
+Do not commit a `[tool.uv.sources]` path override. The `dev` group pins
+cellpy to a git commit (currently the jepegit/cellpy#1234 merge, which adds
+`cellpy.readers.streaming`), so `uv sync` runs the integration tests against a
+known cellpy; bump that `rev` on purpose.
 
 ## Ping
 
@@ -153,9 +156,12 @@ uv run cellpy connectors batbase process 321 --json                  # one JSON 
 
 For each test id it reads `api/test-experiment/<id>/`, takes the raw files
 (`kind=raw`, in `order`) and their loader (`effective_instrument_loader`,
-otherwise `instrument_loader`), loads them with
-`cellpy.get(..., instrument=loader)`, and posts the readings with `--source`
-(default `cellpy-checkup`). Posting again updates the same readings. A test
+otherwise `instrument_loader`), loads them with cellpy, and posts the
+readings with `--source` (default `cellpy-checkup`). One raw file is loaded
+with `cellpy.get(..., instrument=loader)`. Several raw files are folded into a
+`.cellpy` file by `cellpy.readers.streaming` (jepegit/cellpy#1234) without
+holding the merged raw data in memory, so they need a cellpy that includes it.
+Posting again updates the same readings. A test
 with no raw file, no loader or a missing file is reported and the others go
 on; the exit code is 1 if any test failed.
 
@@ -177,9 +183,20 @@ uv run cellpy connectors batbase process 321 --cellpy-targets targets.json --cel
 {"321": "smb://lab-share/processed/2026/cell.cellpy"}
 ```
 
+For a cell tested in several tests, BatBase sends an object instead of a path:
+`{"target", "mode", "existing", "manifest", "delta"}`, with `mode` one of
+`create`, `rebuild`, `append` or `skip` (see `plan_ingest`). `create` and
+`rebuild` build the file from every raw file in `manifest` with
+`build_cellpy_file(mode="campaign")`; `append` adds the `delta` raw files to
+`existing` with `append_to_cellpy_file(mode="campaign")`. Peak memory follows
+the largest single raw file, not the whole cell. The readings are taken from
+the written file (steps, summary and its last raw row).
+
 ### Read summary, steps, or metadata
 
-`read` prints one JSON object per `.cellpy` file and writes nothing. `--file`
+`read` prints one JSON object per `.cellpy` file and writes nothing. It opens
+v9 files without their raw rows (`load_raw=False`), so a large cell reads in
+bounded memory. `--file`
 needs no token. Test ids look up the primary `kind=cellpy` file on the test.
 
 ```bash

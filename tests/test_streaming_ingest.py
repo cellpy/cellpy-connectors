@@ -1,0 +1,189 @@
+"""process_test with real cellpy streaming (jepegit/cellpy#1234) on three small PEC tests.
+
+Oracle: the in-memory path BatBase used before, ``cellpy.get`` per file folded
+with ``merge(..., mode="campaign")``. Summary, steps and readings (including the
+OCV that ``checkup_readings`` takes from the last raw row) must match.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+cellpy = pytest.importorskip("cellpy")
+pytest.importorskip("cellpy.readers.streaming")
+pytest.importorskip("cellpy.utils.readings")
+
+import pandas as pd  # noqa: E402
+from cellpy.utils.readings import checkup_readings  # noqa: E402
+
+from cellpy_connectors.batbase_results import (  # noqa: E402
+    CellpyTargetSpec,
+    _default_load_cellpy,
+    _default_open_built,
+    process_test,
+    read_cellpy,
+    readings_payload,
+)
+
+PEC_DIR = Path(__file__).parent / "data" / "pec_multiple_tests"
+NAMES = ("Test25195.csv", "Test25205.csv", "Test25209.csv")
+
+
+class Client:
+    def __init__(self, owner: Path):
+        self.owner = owner
+        self.posted = []
+
+    def get(self, endpoint, **params):
+        return {"files": [{"uri": f"smb://raw/{self.owner.name}", "kind": "raw", "order": 0, "instrument_loader": "pec_csv"}]}
+
+    def post(self, endpoint, payload):
+        self.posted.append(payload)
+        return {"created": len(payload["readings"]), "updated": 0, "readings": []}
+
+
+@pytest.fixture
+def raws(tmp_path) -> list[Path]:
+    folder = tmp_path / "raw"
+    folder.mkdir()
+    return [Path(shutil.copy2(PEC_DIR / name, folder / name)) for name in NAMES]
+
+
+def _in_memory_campaign(paths):
+    cell = cellpy.get(str(paths[0]), instrument="pec_csv")
+    for path in paths[1:]:
+        cell.merge([cellpy.get(str(path), instrument="pec_csv")], mode="campaign")
+    return cell
+
+
+def _process(raws, target, spec_kwargs, **kwargs):
+    client = Client(raws[0])
+    result = process_test(
+        client,
+        25195,
+        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", **spec_kwargs),
+        **kwargs,
+    )
+    return result, client
+
+
+def _uris(paths):
+    return tuple(f"smb://raw/{path.name}" for path in paths)
+
+
+def _assert_same_tables(path: Path, oracle) -> None:
+    built = cellpy.get(str(path))
+    for name in ("summary", "steps"):
+        pd.testing.assert_frame_equal(
+            getattr(built.data, name).reset_index(drop=True),
+            getattr(oracle.data, name).reset_index(drop=True),
+            check_dtype=False,
+            obj=name,
+        )
+    assert len(built.data.raw) == len(oracle.data.raw)
+
+
+def test_create_streams_the_whole_manifest(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws)})
+
+    assert result.ok, result.error
+    assert result.cellpy["written"] is True
+    oracle = _in_memory_campaign(raws)
+    _assert_same_tables(target, oracle)
+    assert result.readings == readings_payload(25195, checkup_readings(oracle))
+    assert any(item["name"] == "ocv" for item in result.readings)
+    assert client.posted[0]["readings"] == result.readings
+    assert sorted(path.name for path in target.parent.iterdir()) == ["cell.cellpy"]
+
+
+def test_create_then_append_matches_a_full_create(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    first, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws[:2])})
+    assert first.ok, first.error
+
+    second, _ = _process(
+        raws,
+        target,
+        {"mode": "append", "existing": f"smb://processed/{target.name}", "delta_uris": _uris(raws[2:])},
+    )
+
+    assert second.ok, second.error
+    assert [item["uri"] for item in second.raw_inputs] == list(_uris(raws[2:]))
+    oracle = _in_memory_campaign(raws)
+    _assert_same_tables(target, oracle)
+    assert second.readings == readings_payload(25195, checkup_readings(oracle))
+    assert sorted(path.name for path in target.parent.iterdir()) == ["cell.cellpy"]
+
+
+def test_append_of_recorded_files_rewrites_nothing_new(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    created, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws)})
+    assert created.ok, created.error
+
+    again, _ = _process(
+        raws,
+        target,
+        {"mode": "append", "existing": f"smb://processed/{target.name}", "delta_uris": _uris(raws[2:])},
+    )
+
+    assert again.ok, again.error
+    assert again.readings == created.readings
+    _assert_same_tables(target, _in_memory_campaign(raws))
+
+
+def test_dry_run_rebuild_leaves_the_target_alone(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    result, client = _process(raws, target, {"mode": "rebuild", "manifest_uris": _uris(raws)}, dry_run=True)
+
+    assert result.ok, result.error
+    assert result.readings == readings_payload(25195, checkup_readings(_in_memory_campaign(raws)))
+    assert target.read_bytes() == b"old"
+    assert sorted(path.name for path in target.parent.iterdir()) == ["cell.cellpy"]
+    assert not client.posted
+
+
+def test_open_built_reads_only_the_last_raw_row(raws, tmp_path):
+    from cellpy.readers.streaming import build_cellpy_file
+
+    path = build_cellpy_file(raws, tmp_path / "cell.cellpy", mode="campaign", instrument="pec_csv")
+    opened = _default_open_built(path)
+    full = cellpy.get(str(path))
+
+    assert len(opened.data.raw) == 1
+    assert list(opened.data.raw.columns) == list(full.data.raw.columns)
+    pd.testing.assert_series_equal(
+        opened.data.raw.iloc[0], full.data.raw.iloc[-1], check_names=False, check_dtype=False
+    )
+    assert checkup_readings(opened) == checkup_readings(full)
+
+
+def test_read_opens_a_built_cell_without_raw_rows(raws, tmp_path):
+    from cellpy.readers.streaming import build_cellpy_file
+
+    path = build_cellpy_file(raws, tmp_path / "cell.cellpy", mode="campaign", instrument="pec_csv")
+    opened = _default_load_cellpy(path)
+    full = cellpy.get(str(path))
+
+    assert len(opened.data.raw) == 0
+    pd.testing.assert_frame_equal(opened.data.summary, full.data.summary)
+    result = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=1,
+        what="meta",
+        series=None,
+        columns=None,
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+    )
+    assert result.ok, result.error
+    assert sorted(result.meta["raw_file_names"]) == sorted(NAMES)

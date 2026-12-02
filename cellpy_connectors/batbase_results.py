@@ -9,13 +9,15 @@ For each BatBase test id:
 1. GET ``api/test-experiment/<id>/``. Its ``files`` list (``TestDataFile``)
    says where the raw files are and which cellpy loader reads them
    (``effective_instrument_loader``, else ``instrument_loader``).
-2. Map each ``uri`` to a local path (``path_map``; see `parse_path_map`) and
-   load the raw files with ``cellpy.get`` (today still all-at-once via
-   ``_default_load``; cell-level create/append/rebuild helpers are
-   ``plan_ingest`` / ``load_merged_cell`` — #20).
+2. Map each ``uri`` to a local path (``path_map``; see `parse_path_map`).
+   One raw file is loaded with ``cellpy.get``. Several raw files, and every
+   cell-level create / rebuild / append (``plan_ingest``, #20), go through
+   ``cellpy.readers.streaming`` instead, which writes the ``.cellpy`` file
+   without holding the merged raw data in memory (jepegit/cellpy#1234).
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
    (capacity Ah, dc_resistance mOhm, ocv V).
-4. When a ``.cellpy`` target is set, write that file (callers register it).
+4. When a ``.cellpy`` target is set, write that file atomically (callers
+   register it).
 5. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
    BatBase keeps one reading per (test, name, source), so processing again
    updates. A failed write skips the post.
@@ -26,7 +28,8 @@ BatBase's worker calls: one row-oriented JSON line per test id, and no API
 call. ``read`` does not write and does not post.
 
 cellpy is imported lazily: this package still does not depend on it at
-runtime. Processing needs cellpy with ``cellpy.utils.readings``.
+runtime. Processing needs cellpy with ``cellpy.utils.readings``, and
+multi-file or cell-level processing needs ``cellpy.readers.streaming``.
 """
 
 from __future__ import annotations
@@ -35,12 +38,15 @@ import json
 import math
 import os
 import re
+import shutil
+import tempfile
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import unquote, urlparse
 
 from cellpy_connectors.errors import ConnectorError
@@ -336,15 +342,50 @@ def _default_load(paths: list[Path], loader: str):
     return cellpy.get(target if len(target) > 1 else target[0], instrument=loader)
 
 
-def _default_load_cellpy(path: Path):
+def _streaming():
+    try:
+        from cellpy.readers import streaming
+    except ImportError as exc:  # pragma: no cover - depends on the installed cellpy
+        raise ProcessingError(
+            "Multi-file and cell-level processing need cellpy.readers.streaming "
+            "(jepegit/cellpy#1234); install a cellpy that includes it."
+        ) from exc
+    return streaming
+
+
+def _default_build(paths: list[Path], loader: str, out: Path, mode: str) -> None:
+    _streaming().build_cellpy_file(
+        [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader
+    )
+
+
+def _default_append(existing: Path, paths: list[Path], loader: str, out: Path) -> list[str]:
+    return _streaming().append_to_cellpy_file(
+        existing, [str(p) for p in paths], mode="campaign", out=out, instrument=loader
+    )
+
+
+def _default_open_built(path: Path):
+    """Open a streamed ``.cellpy`` for readings: steps, summary and the last raw row.
+
+    ``checkup_readings`` takes the OCV from the last raw row, so that row is
+    read from the last parquet row group; the rest of the raw stays on disk.
+    """
     import cellpy
+    import pyarrow.parquet as pq
+    from cellpy.readers.cellpy_file.format import V9_RAW_PARQUET
 
-    return cellpy.get(str(path))
-
-
-def _default_merge(base, others: list[Any]):
-    """Fold ``others`` into ``base`` with campaign merge (renumber cycles)."""
-    return base.merge(others, mode="campaign")
+    cell = cellpy.get(str(path), load_raw=False)
+    columns = list(cell.data.raw.columns)
+    with zipfile.ZipFile(path) as archive, archive.open(V9_RAW_PARQUET) as handle:
+        parquet = pq.ParquetFile(handle)
+        groups = [i for i in range(parquet.metadata.num_row_groups) if parquet.metadata.row_group(i).num_rows]
+        if not groups:
+            return cell
+        table = parquet.read_row_group(groups[-1])
+        tail = table.slice(table.num_rows - 1).to_pandas()
+    cell.data.raw = tail.reindex(columns=columns)
+    return cell
 
 
 def _default_extract(cell):
@@ -383,8 +424,9 @@ def plan_ingest(
     ``manifest`` is what was previously ingested into the ``.cellpy`` file
     (same shape as ``ProcessResult.raw_inputs``). Append returns only the
     never-seen stamps (preserving ``current`` order). Rebuild / create return
-    the full ``current`` list — callers must still load them **one file at a
-    time**, never ``cellpy.get([all])``.
+    the full ``current`` list. `process_test` streams them into the ``.cellpy``
+    file (``build_cellpy_file`` / ``append_to_cellpy_file``), never
+    ``cellpy.get([all])``.
 
     Args:
         manifest: Previously ingested stamps, or ``None`` / empty when none.
@@ -420,61 +462,71 @@ def plan_ingest(
     return "append", new
 
 
-def load_merged_cell(
-    raw_paths: list[Path],
-    loader: str,
-    *,
-    mode: IngestMode,
-    existing: Path | None = None,
-    load_raw: Callable[[list[Path], str], Any] = _default_load,
-    load_cellpy: Callable[[Path], Any] = _default_load_cellpy,
-    merge: Callable[[Any, list[Any]], Any] = _default_merge,
-) -> Any | None:
-    """Build a cellpy object for create / append / rebuild (never full-list get).
+def _streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path]) -> str | None:
+    """The cellpy streaming mode for this ingest, or ``None`` for an in-memory ``get``.
 
-    - **create** / **rebuild**: load each path alone via ``load_raw([path], …)``,
-      then ``merge`` them in order. ``existing`` is ignored.
-    - **append**: load ``existing`` via ``load_cellpy``, then load each new raw
-      alone and ``merge`` onto the base.
-    - **skip**: return ``None`` without loading.
-
-    Args:
-        raw_paths: Paths to load for this mode (full list for create/rebuild,
-            delta only for append). Empty when mode is ``skip``.
-        loader: Instrument loader name passed to ``load_raw``.
-        mode: From :func:`plan_ingest`.
-        existing: Path to the cell's ``.cellpy`` (required for ``append``).
-        load_raw: Injected raw loader (defaults to ``cellpy.get``).
-        load_cellpy: Injected ``.cellpy`` loader.
-        merge: ``merge(base, [other, …])`` → base (defaults to campaign merge).
-
-    Returns:
-        The loaded / merged cellpy object, or ``None`` when ``mode == "skip"``.
-
-    Raises:
-        ProcessingError: Invalid mode / missing paths / missing ``existing``.
+    Cell-level create / rebuild / append fold distinct tests (``campaign``).
+    Several raw files of one test without an ingest mode are one test resumed
+    across files (``continuation``). One raw file is loaded in memory.
     """
-    if mode == "skip":
-        return None
-    if mode not in ("create", "append", "rebuild"):
-        raise ProcessingError(f"Unknown ingest mode: {mode!r}")
-    if mode == "append":
-        if existing is None:
-            raise ProcessingError("append mode needs an existing .cellpy path.")
-        if not raw_paths:
+    if spec is not None and spec.mode in ("create", "rebuild", "append"):
+        return "campaign"
+    if len(paths) > 1:
+        return "continuation"
+    return None
+
+
+def _existing_cellpy(spec: CellpyTargetSpec, path_map: list[tuple[str, str]]) -> Path:
+    if not spec.existing:
+        raise ProcessingError("append mode needs existing .cellpy path in targets.")
+    existing = local_path(spec.existing, path_map)
+    if not existing.is_file():
+        # existing may already be a local path from BatBase.
+        existing = Path(spec.existing)
+    if not existing.is_file():
+        raise ProcessingError(f"existing .cellpy not found: {spec.existing}")
+    return existing
+
+
+@contextmanager
+def _scratch_dir(destination: Path | None, dry_run: bool) -> Iterator[Path]:
+    """Temporary folder for a streamed build, removed afterwards.
+
+    When the file will be written it sits beside ``destination``, so the
+    finished file is moved into place with one ``os.replace``.
+    """
+    near = None
+    if destination is not None and not dry_run:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        near = destination.parent
+    prefix = f".{destination.stem}.partial-" if destination is not None else ".cellpy-connectors-"
+    with tempfile.TemporaryDirectory(dir=near, prefix=prefix) as folder:
+        yield Path(folder)
+
+
+def _stream_ingest(
+    paths: list[Path],
+    loader: str,
+    out: Path,
+    *,
+    mode: str,
+    spec: CellpyTargetSpec | None,
+    path_map: list[tuple[str, str]],
+    build: Callable[[list[Path], str, Path, str], None],
+    append: Callable[[Path, list[Path], str, Path], list[str]],
+) -> None:
+    """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory."""
+    if spec is not None and spec.mode == "append":
+        existing = _existing_cellpy(spec, path_map)
+        if not paths:
             raise ProcessingError("append mode needs at least one new raw path.")
-        cell = load_cellpy(existing)
-        for path in raw_paths:
-            piece = load_raw([path], loader)
-            cell = merge(cell, [piece])
-        return cell
-    if not raw_paths:
-        raise ProcessingError(f"{mode} mode needs at least one raw path.")
-    cell = load_raw([raw_paths[0]], loader)
-    for path in raw_paths[1:]:
-        piece = load_raw([path], loader)
-        cell = merge(cell, [piece])
-    return cell
+        if not append(existing, paths, loader, out):
+            # cellpy found every delta file already recorded in ``existing``.
+            shutil.copyfile(existing, out)
+        return
+    if not paths:
+        raise ProcessingError(f"{spec.mode if spec else 'load'} needs at least one raw path.")
+    build(paths, loader, out, mode)
 
 
 def process_test(
@@ -489,18 +541,25 @@ def process_test(
     load: Callable[[list[Path], str], Any] = _default_load,
     extract: Callable[[Any], Any] = _default_extract,
     save: Callable[[Any, Path], None] = _default_save,
-    load_cellpy: Callable[[Path], Any] = _default_load_cellpy,
-    merge: Callable[[Any, list[Any]], Any] = _default_merge,
+    build: Callable[[list[Path], str, Path, str], None] = _default_build,
+    append: Callable[[Path, list[Path], str, Path], list[str]] = _default_append,
+    open_built: Callable[[Path], Any] = _default_open_built,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
-    When ``cellpy_target`` is set, the loaded cell is written there after a
+    When ``cellpy_target`` is set, the cell is written there after a
     successful extract. A failed write is reported and the readings are not
     posted. Never raises for a problem with this test; the result carries
     ``error``. Auth errors are raised: every other test would fail the same way.
 
-    A :class:`CellpyTargetSpec` with ``mode`` uses :func:`load_merged_cell`
-    (create / append / rebuild) instead of loading every raw in one ``get``.
+    One raw file without an ingest mode is loaded with ``load`` and written
+    with ``save``. Anything else is streamed (jepegit/cellpy#1234): a
+    :class:`CellpyTargetSpec` with mode create / rebuild uses ``build``
+    (``build_cellpy_file``, campaign), append uses ``append``
+    (``append_to_cellpy_file``, campaign), and several raw files of one test
+    use ``build`` in continuation mode. The streamed file is built in a
+    scratch folder, read back with ``open_built`` for the readings, and moved
+    onto the target; a dry run discards it.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
@@ -545,46 +604,50 @@ def process_test(
             for uri, path in zip(load_uris, load_paths, strict=True)
             for size, mtime in [_file_stamp(path)]
         ]
-        cell = _load_for_process(
-            load_paths,
-            load_uris,
-            loader,
-            spec=spec,
-            path_map=path_map,
-            load=load,
-            load_cellpy=load_cellpy,
-            merge=merge,
-        )
-        if cell is None:
+        if spec is not None and spec.mode == "skip":
             raise ProcessingError(f"Test {test_id}: ingest mode skip with nothing to write.")
-        result.readings = readings_payload(test_id, extract(cell))
+        destination = None
         if spec is not None:
             destination = local_path(spec.target, path_map)
             if cellpy_root is not None:
                 destination = _ensure_inside(destination, cellpy_root)
-            result.cellpy = {
-                "target": spec.target,
-                "path": str(destination),
-                "written": False,
-                "size": None,
-                "mtime": None,
-                "producer": None,
-                "file_format": None,
-            }
-            if not dry_run:
-                try:
-                    write_cellpy(cell, destination, save)
-                except Exception as exc:
-                    result.error = f"{type(exc).__name__}: {exc}"
-                    return result
-                size, mtime = _file_stamp(destination)
-                result.cellpy.update(
-                    written=True,
-                    size=size,
-                    mtime=mtime,
-                    producer=_producer(),
-                    file_format="v9",
+
+        mode = _streamed_mode(spec, load_paths)
+        if mode is None:
+            cell = load(load_paths, loader)
+            result.readings = readings_payload(test_id, extract(cell))
+            if destination is not None:
+                _record_target(result, spec, destination)
+                if not dry_run:
+                    try:
+                        write_cellpy(cell, destination, save)
+                    except Exception as exc:
+                        result.error = f"{type(exc).__name__}: {exc}"
+                        return result
+                    _record_written(result, destination)
+        else:
+            with _scratch_dir(destination, dry_run) as scratch:
+                built = scratch / "build.cellpy"
+                _stream_ingest(
+                    load_paths,
+                    loader,
+                    built,
+                    mode=mode,
+                    spec=spec,
+                    path_map=path_map,
+                    build=build,
+                    append=append,
                 )
+                result.readings = readings_payload(test_id, extract(open_built(built)))
+                if destination is not None:
+                    _record_target(result, spec, destination)
+                    if not dry_run:
+                        try:
+                            os.replace(built, destination)
+                        except Exception as exc:
+                            result.error = f"{type(exc).__name__}: {exc}"
+                            return result
+                        _record_written(result, destination)
         if result.readings and not dry_run:
             result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
     except BatBaseAuthError:
@@ -592,6 +655,29 @@ def process_test(
     except Exception as exc:  # one bad file must not stop a batch
         result.error = f"{type(exc).__name__}: {exc}"
     return result
+
+
+def _record_target(result: ProcessResult, spec: CellpyTargetSpec, destination: Path) -> None:
+    result.cellpy = {
+        "target": spec.target,
+        "path": str(destination),
+        "written": False,
+        "size": None,
+        "mtime": None,
+        "producer": None,
+        "file_format": None,
+    }
+
+
+def _record_written(result: ProcessResult, destination: Path) -> None:
+    size, mtime = _file_stamp(destination)
+    result.cellpy.update(
+        written=True,
+        size=size,
+        mtime=mtime,
+        producer=_producer(),
+        file_format="v9",
+    )
 
 
 def _resolve_uri_paths(
@@ -647,56 +733,6 @@ def _ingest_raws(
             spec.manifest_uris, by_uri=by_uri, path_map=path_map, label="ingest manifest"
         )
     return list(owner_uris), list(owner_paths)
-
-
-def _load_for_process(
-    paths: list[Path],
-    uris: list[str],
-    loader: str,
-    *,
-    spec: CellpyTargetSpec | None,
-    path_map: list[tuple[str, str]],
-    load: Callable[[list[Path], str], Any],
-    load_cellpy: Callable[[Path], Any],
-    merge: Callable[[Any, list[Any]], Any],
-):
-    """Legacy all-at-once get, or ``load_merged_cell`` when ``spec.mode`` is set.
-
-    ``paths`` / ``uris`` are already the files to open for this mode (owner
-    raws, cell ``manifest``, or append ``delta``) — see :func:`_ingest_raws`.
-    """
-    if spec is None or not spec.mode:
-        return load(paths, loader)
-    if spec.mode == "skip":
-        return None
-    if spec.mode == "append":
-        if not spec.existing:
-            raise ProcessingError("append mode needs existing .cellpy path in targets.")
-        existing = local_path(spec.existing, path_map)
-        if not existing.is_file():
-            # existing may already be a local path from BatBase.
-            existing = Path(spec.existing)
-        if not existing.is_file():
-            raise ProcessingError(f"existing .cellpy not found: {spec.existing}")
-        if not paths:
-            raise ProcessingError("append mode needs at least one new raw path.")
-        return load_merged_cell(
-            paths,
-            loader,
-            mode="append",
-            existing=existing,
-            load_raw=load,
-            load_cellpy=load_cellpy,
-            merge=merge,
-        )
-    return load_merged_cell(
-        paths,
-        loader,
-        mode=spec.mode,
-        load_raw=load,
-        load_cellpy=load_cellpy,
-        merge=merge,
-    )
 
 
 # -- read -----------------------------------------------------------------
@@ -860,8 +896,16 @@ def parse_max_rows(value: int) -> int:
 
 
 def _default_load_cellpy(path: Path):
+    """Open a ``.cellpy`` for ``read``. v9 (zip) files are opened without raw rows.
+
+    ``read`` needs steps, summary and metadata only; a cell built from many raw
+    files can hold far more raw rows than fit in memory. HDF5 files have no
+    raw-less load.
+    """
     import cellpy
 
+    if zipfile.is_zipfile(path):
+        return cellpy.get(str(path), load_raw=False)
     return cellpy.get(str(path))
 
 

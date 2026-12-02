@@ -989,7 +989,12 @@ def process_test(
                     stamp(built, metadata.meta)
                 if spec is not None and spec.readings_tests:
                     slices = open_built_slices(built, spec.readings_tests, path_map)
+                    owner_uris = spec.readings_tests.get(test_id)
                     owner_slice = slices.get(test_id)
+                    if owner_uris and owner_slice is None:
+                        raise ProcessingError(
+                            f"Test {test_id}: none of its raw files matched the built .cellpy file."
+                        )
                     result.readings = (
                         readings_payload(test_id, extract(owner_slice))
                         if owner_slice is not None
@@ -1000,8 +1005,15 @@ def process_test(
                             continue
                         comp = ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader)
                         comp_slice = slices.get(exp_id)
-                        if comp_slice is not None:
-                            comp.readings = readings_payload(exp_id, extract(comp_slice))
+                        if exp_uris and comp_slice is None:
+                            comp.error = (
+                                f"Test {exp_id}: none of its raw files matched the built .cellpy file."
+                            )
+                        elif comp_slice is not None:
+                            try:
+                                comp.readings = readings_payload(exp_id, extract(comp_slice))
+                            except Exception as exc:
+                                comp.error = f"{type(exc).__name__}: {exc}"
                         result.companion_results.append(comp)
                 else:
                     result.readings = readings_payload(test_id, extract(open_built(built)))
@@ -1017,9 +1029,14 @@ def process_test(
                         _record_written(result, destination)
         if not dry_run:
             if result.readings:
-                result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
+                try:
+                    result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
+                except BatBaseAuthError:
+                    raise
+                except Exception as exc:
+                    result.error = f"{type(exc).__name__}: {exc}"
             for comp in result.companion_results:
-                if not comp.readings:
+                if comp.error or not comp.readings:
                     continue
                 try:
                     comp.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": comp.readings})
@@ -1030,6 +1047,7 @@ def process_test(
     except BatBaseAuthError:
         raise
     except Exception as exc:  # one bad file must not stop a batch
+        result.companion_results.clear()
         result.error = f"{type(exc).__name__}: {exc}"
     return result
 

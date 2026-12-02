@@ -7,6 +7,8 @@ commercial cell cycled at C/4 (16 A) with 99.75 % coulombic efficiency.
 
 from __future__ import annotations
 
+import json
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,10 +18,12 @@ import pytest
 from cellpy_connectors.batbase_results import (
     CellMetadata,
     CellpyTargetSpec,
+    _default_stamp,
     apply_cell_meta,
     cell_metadata,
     parse_path_map,
     process_test,
+    stamp_meta_document,
 )
 
 PEC_HEADER_SOURCE = Path(__file__).parent / "data" / "pec_multiple_tests" / "Test25209.csv"
@@ -152,6 +156,23 @@ def test_apply_cell_meta_sets_known_fields_only():
     assert test_dependent.channel_index == "3"
     assert not hasattr(common, "unknown")
     apply_cell_meta("not-a-cell", {"cell_name": "x"})
+
+
+def test_stamp_meta_document_sets_existing_keys_in_every_test():
+    document = {
+        "cell": {"cell_type": "standard", "nom_cap": 64.0},
+        "tests": {
+            "0": {"cell_name": "Test13310", "cell": {"cell_type": "standard"}},
+            "1": {"cell_name": "Test13311", "cell": {"cell_type": "standard"}},
+        },
+        "cellpy_units": {"nominal_capacity": "Ah"},
+    }
+    stamp_meta_document(document, {"cell_name": "LGV JP3_SK05A30027", "cell_type": "LGV JP3", "unknown": 1})
+    assert [test["cell_name"] for test in document["tests"].values()] == ["LGV JP3_SK05A30027"] * 2
+    assert document["cell"] == {"cell_type": "LGV JP3", "nom_cap": 64.0}
+    assert [test["cell"]["cell_type"] for test in document["tests"].values()] == ["LGV JP3"] * 2
+    assert document["cellpy_units"] == {"nominal_capacity": "Ah"}
+    assert "unknown" not in str(document)
 
 
 # -- wiring (fake client, fake loaders) -------------------------------------
@@ -342,3 +363,46 @@ def test_commercial_metadata_fixes_ce_and_c_rate_cell_level(cellpy, tmp_path):
     assert summary["coulombic_efficiency"].tolist() == pytest.approx([99.75] * 6, abs=0.01)
     assert summary["charge_c_rate"].tolist() == pytest.approx([0.25] * 6, abs=1e-3)
     assert len(cell.data.raw) == len(cellpy.get(str(tmp_path / "raw" / names[0]), instrument="pec_csv").data.raw) * 2
+    document = _meta_json(target)
+    assert document["cellpy_units"]["nominal_capacity"] == "Ah"
+    assert document["cell"]["nom_cap"] == pytest.approx(64.0)
+    assert document["cell"]["nom_cap_specifics"] == "absolute"
+    assert [test["cell_name"] for test in document["tests"].values()] == ["LGV JP3_SK05A30027"] * 2
+
+
+def _meta_json(path: Path) -> dict:
+    with zipfile.ZipFile(path) as archive:
+        return json.loads(archive.read("meta.json"))
+
+
+def _members(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist() if name != "meta.json"}
+
+
+def test_stamping_a_streamed_build_keeps_its_units(cellpy, tmp_path):
+    """Only cell_name changes; cellpy_units, nominal capacity and provenance stay as built."""
+    from cellpy.readers import streaming
+
+    raws = [write_pec_cycles(tmp_path / f"Test1331{i}.csv", start=datetime(2026, 1, 9 + i, 15)) for i in range(2)]
+    built = tmp_path / "build.cellpy"
+    streaming.build_cellpy_file([str(p) for p in raws], built, mode="campaign", instrument="pec_csv", **COMMERCIAL_KWARGS)
+    before, members = _meta_json(built), _members(built)
+
+    _default_stamp(built, {"cell_name": "LGV JP3_SK05A30027"})
+
+    after = _meta_json(built)
+    assert after["cellpy_units"] == before["cellpy_units"]
+    assert after["cellpy_units"]["nominal_capacity"] == "Ah"
+    assert after["loaded_from"] == before["loaded_from"]
+    assert [test["cell_name"] for test in after["tests"].values()] == ["LGV JP3_SK05A30027"] * 2
+    for test in after["tests"].values():
+        test["cell_name"] = None
+    for test in before["tests"].values():
+        test["cell_name"] = None
+    assert after == before
+    assert _members(built) == members
+    assert not list(tmp_path.glob(".*.meta.cellpy"))
+    cell = cellpy.get(str(built))
+    assert cell.cell_name == "LGV JP3_SK05A30027"
+    assert cell.data.meta_common.nom_cap_specifics == "absolute"

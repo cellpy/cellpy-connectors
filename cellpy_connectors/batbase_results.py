@@ -482,18 +482,47 @@ def _default_append(existing: Path, paths: list[Path], loader: str, out: Path, *
     )
 
 
-def _default_stamp(path: Path, meta: dict[str, Any]) -> None:
-    """Set ``meta`` on a streamed ``.cellpy`` in place.
+V9_META_JSON = "meta.json"
 
-    Opened without raw rows; cellpy copies the raw member over on save.
+
+def stamp_meta_document(document: dict[str, Any], meta: dict[str, Any]) -> None:
+    """Set ``meta`` in a v9 ``meta.json`` document, in place.
+
+    A key is set where the document already has it: the common ``cell``
+    block, each test's ``cell`` block, and each test record (``cell_name``
+    is per test). Other keys are skipped.
     """
-    import cellpy
+    tests = [test for test in (document.get("tests") or {}).values() if isinstance(test, dict)]
+    blocks = [document.get("cell")] + [test.get("cell") for test in tests] + tests
+    for key, value in meta.items():
+        for block in blocks:
+            if isinstance(block, dict) and key in block:
+                block[key] = value
 
-    cell = cellpy.get(str(path), load_raw=False)
-    apply_cell_meta(cell, meta)
-    stamped = path.with_name(f"{path.stem}.meta{path.suffix}")
-    cell.save(stamped, overwrite=True)
-    os.replace(stamped, path)
+
+def _default_stamp(path: Path, meta: dict[str, Any]) -> None:
+    """Set ``meta`` on a streamed v9 ``.cellpy`` in place.
+
+    Only ``meta.json`` is rewritten; the other members are copied byte for
+    byte. Reopening with cellpy and saving would replace the stored
+    ``cellpy_units`` with the configured defaults, because a v9 load does not
+    restore them.
+    """
+    stamped = path.with_name(f".{path.stem}.meta{path.suffix}")
+    try:
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(stamped, "w") as target:
+            for info in source.infolist():
+                if info.filename == V9_META_JSON:
+                    document = json.loads(source.read(info))
+                    stamp_meta_document(document, meta)
+                    target.writestr(info, json.dumps(document, indent=2))
+                    continue
+                with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+        os.replace(stamped, path)
+    except Exception:
+        stamped.unlink(missing_ok=True)
+        raise
 
 
 def _default_open_built(path: Path):

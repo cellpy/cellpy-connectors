@@ -65,7 +65,7 @@ inverted CE (100.25 % instead of 99.75 %) and C-rates around 1e7.
 | Unknown | No `specific_basis` key (older BatBase) or no `device`: nothing is passed; cellpy keeps its defaults |
 | `cellpy_meta` | Optional object on the row. Keys in `GET_META_KEYS` override the `cellpy.get` keywords; other keys are set on `meta_common` / `meta_test_dependent` when the attribute exists. Lets BatBase send Ah capacity, cell name, type, chemistry, lot without a device endpoint |
 | `cell_name` | The test's `label` (as in `batbase_source`), unless `cellpy_meta` says otherwise |
-| Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by reopening it with `load_raw=False` and saving (cellpy copies the raw member) |
+| Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by rewriting only its `meta.json` (`stamp_meta_document`: keys the document already has, in `cell`, each test's `cell`, and each test record, so `cell_name` lands on every test); the parquet members are copied byte for byte. `cellpy.get` has no `cell_name` keyword, so it cannot go through the build. Not reopen-and-save: a v9 load does not restore `cellpy_units`, so saving the reopened cell wrote the configured defaults (e.g. `nominal_capacity` `mAh/g` over `Ah`) and the scratch path as `loaded_from` |
 | Append to an old file | Campaign merge keeps the existing file's steps and summary; a file built before #25 keeps its wrong CE until it is rebuilt |
 
 ## `read --files` for the BatBase worker (#18)

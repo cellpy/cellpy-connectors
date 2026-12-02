@@ -520,14 +520,35 @@ def test_files_layout_warnings_steps_meta_and_bad_files(tmp_path):
 
 
 def test_load_files_map_keeps_order_and_rejects_a_bad_document(tmp_path):
+    from cellpy_connectors.batbase_results import FilesTarget
+
     spec = tmp_path / "files.json"
     spec.write_text('{"20": "b.cellpy", "3": "a.cellpy"}', encoding="utf-8")
-    assert load_files_map(str(spec)) == ((20, Path("b.cellpy")), (3, Path("a.cellpy")))
+    assert load_files_map(str(spec)) == (
+        FilesTarget(20, Path("b.cellpy")),
+        FilesTarget(3, Path("a.cellpy")),
+    )
+    spec.write_text(
+        json.dumps(
+            {
+                "20": {"path": "b.cellpy", "raw_uris": ["smb://raw/a.csv"]},
+                "3": {"path": "a.cellpy"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_files_map(str(spec)) == (
+        FilesTarget(20, Path("b.cellpy"), ("smb://raw/a.csv",)),
+        FilesTarget(3, Path("a.cellpy")),
+    )
     spec.write_text("[1]", encoding="utf-8")
     with pytest.raises(ValueError, match="JSON object"):
         load_files_map(str(spec))
     spec.write_text('{"x": "a.cellpy"}', encoding="utf-8")
     with pytest.raises(ValueError, match="not an integer"):
+        load_files_map(str(spec))
+    spec.write_text('{"1": {"path": "a.cellpy", "raw_uris": [1]}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="raw_uris"):
         load_files_map(str(spec))
 
 
@@ -595,7 +616,8 @@ def test_cli_files_one_bad_file_still_prints_every_key(monkeypatch, tmp_path):
         ([], "[]", "JSON object"),
         ([], "{", "not a JSON object"),
         ([], '{"nope": "x.cellpy"}', "not an integer"),
-        ([], '{"1": 2}', "must be a path"),
+        ([], '{"1": 2}', "must be a path or object"),
+        ([], '{"1": {"raw_uris": []}}', "path string"),
         (["--columns", "bad name"], '{"1": "a.cellpy"}', "bad --columns"),
         (["--columns", ",".join(f"c{i}" for i in range(41))], '{"1": "a.cellpy"}', "at most 40"),
         (["--series", "cycle"], '{"1": "a.cellpy"}', "use --columns"),
@@ -705,3 +727,104 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
         rel=1e-9,
         nan_ok=True,
     )
+
+
+def test_files_raw_uris_slices_summary_to_one_test(tmp_path):
+    pd = pytest.importorskip("pandas")
+    path = tmp_path / "cell.cellpy"
+    path.write_bytes(b"x")
+    summary = pd.DataFrame(
+        {
+            "test_id": [0, 0, 1, 1],
+            "cycle_num": [1, 2, 1, 2],
+            "discharge_capacity_absolute": [10.0, 9.0, 20.0, 19.0],
+            "charge_capacity_absolute": [11.0, 10.0, 21.0, 20.0],
+            "coulombic_efficiency": [90.0, 91.0, 95.0, 96.0],
+        }
+    )
+    cell = Cell(summary)
+    cell.data.raw_data_files = [FileId("TestA.csv"), FileId("TestB.csv")]
+    whole = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=10,
+        what="summary",
+        series=None,
+        columns=("cycle", "discharge_capacity"),
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+        load=lambda _p: cell,
+    )
+    assert whole.ok and len(whole.as_dict()["rows"]) == 4
+    sliced = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=10,
+        what="summary",
+        series=None,
+        columns=("cycle", "discharge_capacity"),
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+        load=lambda _p: cell,
+        raw_uris=("smb://raw/TestB.csv",),
+    )
+    assert sliced.ok, sliced.error
+    payload = sliced.as_dict()
+    assert payload["rows"] == [[1, 20.0], [2, 19.0]]
+    missing = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=10,
+        what="summary",
+        series=None,
+        columns=None,
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+        load=lambda _p: cell,
+        raw_uris=("smb://raw/gone.csv",),
+    )
+    assert missing.ok is False
+    assert "none of its raw files matched" in missing.error
+
+
+def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
+    good = tmp_path / "good.cellpy"
+    good.write_bytes(b"x")
+    spec = tmp_path / "files.json"
+    spec.write_text(
+        json.dumps({"25195": {"path": str(good), "raw_uris": ["smb://raw/Test1.csv"]}}),
+        encoding="utf-8",
+    )
+    seen = {}
+
+    def fake_read(path, **kwargs):
+        seen.update(kwargs)
+        seen["path"] = path
+        from cellpy_connectors.batbase_results import ReadResult
+
+        return ReadResult(
+            ok=True,
+            test_id=kwargs.get("test_id"),
+            what="summary",
+            layout="rows",
+            rows=0,
+            columns=[{"name": "cycle", "unit": None, "source": "cycle_num"}],
+            data={"cycle": []},
+            mtime="2026-01-01T00:00:00Z",
+        )
+
+    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    monkeypatch.setattr("cellpy_connectors.batbase_results.read_cellpy", fake_read)
+    outcome = CliRunner().invoke(
+        cli.app,
+        ["batbase", "read", "--what", "summary", "--files", str(spec), "--json"],
+    )
+    assert outcome.exit_code == 0, outcome.output
+    assert seen["raw_uris"] == ("smb://raw/Test1.csv",)
+    assert seen["test_id"] == 25195

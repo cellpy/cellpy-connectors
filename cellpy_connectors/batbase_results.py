@@ -192,6 +192,17 @@ def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
 #: Metadata keys that go to ``cellpy.get`` (steps and summary depend on them).
 GET_META_KEYS = ("cycle_mode", "nominal_capacity", "nom_cap_specifics", "mass", "area")
 
+#: Keys that identify one BatBase experiment inside a multi-test ``.cellpy``.
+#: When ``readings_tests`` maps owner raws to compact ids, these are stamped
+#: only onto those compact tests (not every sibling in the file).
+IDENTITY_META_KEYS = frozenset({"uuid", "source_uuid", "cell_name", "channel", "tester_id"})
+
+#: ``cellpy_meta`` aliases → TestMeta / stamp fields (data-id plan).
+_CELLPY_META_ALIASES = {
+    "data_id": "uuid",
+    "external_test_id": "source_uuid",
+}
+
 #: BatBase ``nominal_capacity_unit`` → cellpy ``nom_cap_specifics``. Energy and
 #: volumetric units have no cellpy nominal capacity and are dropped.
 _NOM_CAP_SPECIFICS = {
@@ -209,11 +220,14 @@ class CellMetadata:
     """BatBase's cell metadata in cellpy terms.
 
     ``get_kwargs`` go to ``cellpy.get`` and the streaming builders. ``meta``
-    is set on the loaded cell's ``meta_common`` / ``meta_test_dependent``.
+    is set on the loaded cell's ``meta_common`` / ``meta_test_dependent`` and
+    stamped into ``meta.json``. ``external_id`` is the BatBase experiment pk
+    for ``external_links["batbase"]`` when present.
     """
 
     get_kwargs: dict[str, Any] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
+    external_id: str | None = None
 
 
 def _positive(value: Any) -> float | None:
@@ -281,24 +295,54 @@ def cell_metadata(row: dict[str, Any]) -> CellMetadata:
     label = _text(row.get("label"))
     if label:
         meta["cell_name"] = label
+    external_id: str | None = None
     extra = row.get("cellpy_meta")
     if isinstance(extra, dict):
         for key, value in extra.items():
             if value is None or value == "":
                 continue
+            if key == "id":
+                external_id = str(value)
+                continue
+            if key in _CELLPY_META_ALIASES:
+                meta[_CELLPY_META_ALIASES[key]] = value
+                continue
             (get_kwargs if key in GET_META_KEYS else meta)[key] = value
-    return CellMetadata(get_kwargs=get_kwargs, meta=meta)
+    return CellMetadata(get_kwargs=get_kwargs, meta=meta, external_id=external_id)
 
 
-def apply_cell_meta(cell, meta: dict[str, Any]) -> None:
-    """Set ``meta`` on ``meta_common``, else ``meta_test_dependent``. Unknown keys are skipped."""
+def apply_cell_meta(cell, meta: dict[str, Any], *, external_id: str | None = None) -> None:
+    """Set ``meta`` on ``meta_common``, else ``meta_test_dependent``. Unknown keys are skipped.
+
+    Core-only TestMeta fields (``uuid``, ``source_uuid``, …) go into
+    ``data._provenance`` so ``data.tests`` surfaces them. ``external_id``
+    becomes ``external_links["batbase"]`` when cellpy is present.
+    """
     data = getattr(cell, "data", None)
     holders = [getattr(data, name, None) for name in ("meta_common", "meta_test_dependent")]
     for key, value in meta.items():
+        placed = False
         for holder in holders:
             if holder is not None and hasattr(holder, key):
                 setattr(holder, key, value)
+                placed = True
                 break
+        if placed or data is None:
+            continue
+        # uuid / source_uuid live in Data._provenance (no legacy meta home).
+        if key in {"uuid", "source_uuid"}:
+            provenance = getattr(data, "_provenance", None)
+            if isinstance(provenance, dict):
+                provenance[key] = value
+    if external_id is not None and data is not None:
+        try:
+            from cellpy.readers.metadata_sources.contract import ExternalLink
+
+            links = dict(getattr(data, "external_links", None) or {})
+            links["batbase"] = ExternalLink(source_name="batbase", external_id=str(external_id))
+            data.external_links = links
+        except Exception:
+            pass
 
 
 @dataclass(frozen=True)
@@ -505,22 +549,61 @@ def _default_append(existing: Path, paths: list[Path], loader: str, out: Path, *
 V9_META_JSON = "meta.json"
 
 
-def stamp_meta_document(document: dict[str, Any], meta: dict[str, Any]) -> None:
+def stamp_meta_document(
+    document: dict[str, Any],
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
     """Set ``meta`` in a v9 ``meta.json`` document, in place.
 
     A key is set where the document already has it: the common ``cell``
     block, each test's ``cell`` block, and each test record (``cell_name``
     is per test). Other keys are skipped.
+
+    Identity keys (`IDENTITY_META_KEYS`) are restricted to
+    ``compact_test_ids`` when that set is given, so a cell-level create that
+    owns only some raws does not overwrite sibling tests' ``uuid`` /
+    ``cell_name``. Shared keys still land on every block. ``external_id``
+    writes ``external_links["batbase"]``.
     """
-    tests = [test for test in (document.get("tests") or {}).values() if isinstance(test, dict)]
-    blocks = [document.get("cell")] + [test.get("cell") for test in tests] + tests
-    for key, value in meta.items():
-        for block in blocks:
-            if isinstance(block, dict) and key in block:
-                block[key] = value
+    tests_doc = document.get("tests") or {}
+    all_tests = [test for test in tests_doc.values() if isinstance(test, dict)]
+    if compact_test_ids is None:
+        identity_tests = all_tests
+    else:
+        identity_tests = [
+            test
+            for key, test in tests_doc.items()
+            if isinstance(test, dict) and int(test.get("test_id", key)) in compact_test_ids
+        ]
+    shared = {key: value for key, value in meta.items() if key not in IDENTITY_META_KEYS}
+    identity = {key: value for key, value in meta.items() if key in IDENTITY_META_KEYS}
+
+    def _apply(blocks: list[Any], payload: dict[str, Any]) -> None:
+        for key, value in payload.items():
+            for block in blocks:
+                if isinstance(block, dict) and key in block:
+                    block[key] = value
+
+    _apply([document.get("cell")] + [test.get("cell") for test in all_tests] + all_tests, shared)
+    _apply([test.get("cell") for test in identity_tests] + identity_tests, identity)
+    if external_id is not None:
+        links = document.setdefault("external_links", {})
+        if not isinstance(links, dict):
+            links = {}
+            document["external_links"] = links
+        links["batbase"] = {"source_name": "batbase", "external_id": str(external_id)}
 
 
-def _default_stamp(path: Path, meta: dict[str, Any]) -> None:
+def _default_stamp(
+    path: Path,
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
     """Set ``meta`` on a streamed v9 ``.cellpy`` in place.
 
     Only ``meta.json`` is rewritten; the other members are copied byte for
@@ -534,7 +617,12 @@ def _default_stamp(path: Path, meta: dict[str, Any]) -> None:
             for info in source.infolist():
                 if info.filename == V9_META_JSON:
                     document = json.loads(source.read(info))
-                    stamp_meta_document(document, meta)
+                    stamp_meta_document(
+                        document,
+                        meta,
+                        compact_test_ids=compact_test_ids,
+                        external_id=external_id,
+                    )
                     target.writestr(info, json.dumps(document, indent=2))
                     continue
                 with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
@@ -631,6 +719,40 @@ def _match_compact_test_ids(
             tids.extend(candidates)
         matched[exp_id] = sorted(set(tids))
     return matched
+
+
+def _compact_ids_for_uris(
+    path: Path,
+    raw_uris: tuple[str, ...],
+    path_map: list[tuple[str, str]],
+) -> set[int]:
+    """Compact ``test_id``s in ``path`` that match ``raw_uris`` (basename / path_map)."""
+    if not raw_uris:
+        return set()
+    import cellpy
+
+    cell = cellpy.get(str(path), load_raw=False)
+    matched = _match_compact_test_ids(
+        getattr(getattr(cell, "data", None), "raw_data_files", None) or [],
+        {0: raw_uris},
+        path_map,
+    )
+    return set(matched.get(0) or [])
+
+
+def _call_stamp(
+    stamp: Callable[..., None],
+    path: Path,
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
+    """Call ``stamp`` with optional identity kwargs; fall back for simple fakes."""
+    try:
+        stamp(path, meta, compact_test_ids=compact_test_ids, external_id=external_id)
+    except TypeError:
+        stamp(path, meta)
 
 
 def _read_last_raw_by_test_id(
@@ -960,7 +1082,7 @@ def process_test(
         mode = _streamed_mode(spec, load_paths)
         if mode is None:
             cell = load(load_paths, loader, **metadata.get_kwargs)
-            apply_cell_meta(cell, metadata.meta)
+            apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
             result.readings = readings_payload(test_id, extract(cell))
             if destination is not None:
                 _record_target(result, spec, destination)
@@ -985,8 +1107,24 @@ def process_test(
                     append=append,
                     get_kwargs=metadata.get_kwargs,
                 )
-                if metadata.meta:
-                    stamp(built, metadata.meta)
+                if metadata.meta or metadata.external_id:
+                    owner_uris = (
+                        (spec.readings_tests or {}).get(test_id)
+                        if spec is not None and spec.readings_tests
+                        else None
+                    )
+                    compact_ids = (
+                        _compact_ids_for_uris(built, owner_uris, path_map)
+                        if owner_uris is not None
+                        else None
+                    )
+                    _call_stamp(
+                        stamp,
+                        built,
+                        metadata.meta,
+                        compact_test_ids=compact_ids,
+                        external_id=metadata.external_id,
+                    )
                 if spec is not None and spec.readings_tests:
                     slices = open_built_slices(built, spec.readings_tests, path_map)
                     owner_uris = spec.readings_tests.get(test_id)
@@ -1229,11 +1367,23 @@ def parse_files_columns(text: str | None) -> tuple[str, ...] | None:
     return tuple(seen)
 
 
-def load_files_map(spec: str) -> tuple[tuple[int, Path], ...]:
-    """Read ``--files``: a JSON object of test id → local ``.cellpy`` path.
+@dataclass(frozen=True)
+class FilesTarget:
+    """One ``--files`` entry: local ``.cellpy`` path plus optional owner raw URIs."""
 
-    Keys stay in file order. A key that is not a base-10 integer, or a value
-    that is not a path string, is a usage error. The path map is not applied.
+    test_id: int
+    path: Path
+    raw_uris: tuple[str, ...] = ()
+
+
+def load_files_map(spec: str) -> tuple[FilesTarget, ...]:
+    """Read ``--files``: test id → local ``.cellpy`` path (and optional raw URIs).
+
+    Values may be a path string (legacy) or an object
+    ``{"path": "...", "raw_uris": ["uri", ...]}``. When ``raw_uris`` is set,
+    ``read`` reuses the checkup URI→compact-id match and returns only that
+    experiment's summary/steps rows from a cell-level file. Keys stay in file
+    order. The path map is not required for basename matching.
     """
     try:
         text = Path(spec).read_text(encoding="utf-8")
@@ -1245,13 +1395,31 @@ def load_files_map(spec: str) -> tuple[tuple[int, Path], ...]:
         raise ValueError(f"--files is not a JSON object: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError("--files must be a JSON object of test id to path")
-    items: list[tuple[int, Path]] = []
+    items: list[FilesTarget] = []
     for key, value in payload.items():
         if not isinstance(key, str) or not key.isdigit():
             raise ValueError(f"--files key {key!r} is not an integer test id")
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"--files value for {key} must be a path")
-        items.append((int(key), Path(value)))
+        test_id = int(key)
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError(f"--files value for {key} must be a path")
+            items.append(FilesTarget(test_id=test_id, path=Path(value)))
+            continue
+        if not isinstance(value, dict):
+            raise ValueError(f"--files value for {key} must be a path or object")
+        raw_path = value.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError(f"--files value for {key} must include a path string 'path'")
+        raw_uris = value.get("raw_uris")
+        if raw_uris is None:
+            uris: tuple[str, ...] = ()
+        elif not isinstance(raw_uris, list) or not all(
+            isinstance(u, str) and u.strip() for u in raw_uris
+        ):
+            raise ValueError(f"--files value for {key}: raw_uris must be a list of URIs")
+        else:
+            uris = tuple(u.strip() for u in raw_uris)
+        items.append(FilesTarget(test_id=test_id, path=Path(raw_path), raw_uris=uris))
     return tuple(items)
 
 
@@ -1415,6 +1583,40 @@ def _frame(cell, what: str):
     frame = getattr(data, what, None)
     if frame is None:
         raise ProcessingError(f"loaded cell has no {what} table")
+    return frame
+
+
+def _slice_frame_for_uris(
+    cell,
+    frame,
+    what: str,
+    *,
+    test_id: int,
+    raw_uris: tuple[str, ...],
+    path_map: list[tuple[str, str]],
+):
+    """Filter summary/steps to compact ids that match ``raw_uris`` (batbase graphs)."""
+    data = getattr(cell, "data", None)
+    raw_files = getattr(data, "raw_data_files", None) or []
+    matched = _match_compact_test_ids(raw_files, {test_id: raw_uris}, path_map)
+    tids = matched.get(test_id) or []
+    if not tids:
+        raise ProcessingError(
+            f"Test {test_id}: none of its raw files matched the .cellpy file."
+        )
+    if frame is not None and _has_column(frame, "test_id"):
+        return frame[frame["test_id"].isin(tids)]
+    if what == "summary":
+        steps = getattr(data, "steps", None)
+        if (
+            steps is not None
+            and _has_column(steps, "test_id")
+            and _has_column(steps, "cycle_num")
+            and _has_column(frame, "cycle_num")
+        ):
+            exp_steps = steps[steps["test_id"].isin(tids)]
+            cycles = set(exp_steps["cycle_num"].unique())
+            return frame[frame["cycle_num"].isin(cycles)]
     return frame
 
 
@@ -1791,6 +1993,8 @@ def read_cellpy(
     max_rows: int | None,
     layout: str = "columns",
     load: Callable[[Path], Any] = _default_load_cellpy,
+    raw_uris: tuple[str, ...] = (),
+    path_map: list[tuple[str, str]] | None = None,
 ) -> ReadResult:
     """Read one ``.cellpy`` file. Does not write and does not call the network.
 
@@ -1799,6 +2003,10 @@ def read_cellpy(
     lists). In that layout ``columns`` is the ``--columns`` selection, and
     ``None`` selects the summary vocabulary or every step column. ``series``
     is ignored. ``max_rows is None`` does not cap the table.
+
+    ``raw_uris`` (optional, with ``layout="rows"``) selects one BatBase
+    experiment inside a cell-level file via the same URI→compact-id match as
+    checkup ``readings_tests``.
     """
     result = ReadResult(ok=True, test_id=test_id, uri=uri, what=what, path=str(path), layout=layout)
     if not path.exists():
@@ -1812,6 +2020,17 @@ def read_cellpy(
             result.meta = _meta(cell, path)
             return result
         frame = _frame(cell, what)
+        if raw_uris:
+            if test_id is None:
+                raise ProcessingError("raw_uris requires a test_id")
+            frame = _slice_frame_for_uris(
+                cell,
+                frame,
+                what,
+                test_id=test_id,
+                raw_uris=raw_uris,
+                path_map=path_map or [],
+            )
         warnings: list[str] = []
         if layout == "rows":
             built, table, ref_cycle, warnings = _batbase_table(cell, frame, what, columns, retention_ref)

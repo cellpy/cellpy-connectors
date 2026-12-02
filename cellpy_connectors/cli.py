@@ -307,14 +307,22 @@ def batbase_read(
             chosen_cycles = parse_cycles(cycles)
             row_cap = None if max_rows is None else parse_max_rows(max_rows)
             targets = load_files_map(files_json)
+            # Path map is unused for legacy path-only maps. When raw_uris are
+            # present, resolve URIs the same way checkup readings_tests does;
+            # basename matching still works without a map.
+            mapping: list[tuple[str, str]] = []
+            if any(target.raw_uris for target in targets):
+                mapping = parse_path_map(
+                    path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR)
+                )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
         failed = 0
-        for test_id, path in targets:
+        for target in targets:
             result = read_cellpy(
-                path,
-                uri=str(path),
-                test_id=test_id,
+                target.path,
+                uri=str(target.path),
+                test_id=target.test_id,
                 what=what,
                 series=None,
                 columns=chosen,
@@ -322,6 +330,8 @@ def batbase_read(
                 retention_ref=retention_ref,
                 max_rows=row_cap,
                 layout="rows",
+                raw_uris=target.raw_uris,
+                path_map=mapping,
             )
             failed += not result.ok
             emit(result)

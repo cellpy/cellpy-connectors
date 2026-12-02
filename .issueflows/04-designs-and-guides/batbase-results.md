@@ -64,23 +64,25 @@ inverted CE (100.25 % instead of 99.75 %) and C-rates around 1e7.
 | In-house | `specific_basis` object: `mass` / `area` as unit strings (`"1.2 mg"`, `"1.54 cm**2"`); `cycle_mode` from `test_mode` (`i` → anode, `n` or blank → cathode, or full_cell when the row has `cell_type="fc"`); nominal capacity from the test (mAh/g, Ah/g, mAh/mg → gravimetric, mAh/cm2 → areal, Ah/mAh → absolute), else `specific_basis.nominal_gravimetric` / `nominal_areal`. Gravimetric needs a mass and areal an area, else it is dropped. Energy units are dropped |
 | Unknown | No `specific_basis` key (older BatBase) or no `device`: nothing is passed; cellpy keeps its defaults |
 | `cellpy_meta` | Optional object on the row. Keys in `GET_META_KEYS` override the `cellpy.get` keywords; other keys are set on `meta_common` / `meta_test_dependent` when the attribute exists. Lets BatBase send Ah capacity, cell name, type, chemistry, lot without a device endpoint |
+| `data_id` / external ids | `cellpy_meta.data_id` → `TestMeta.uuid`; `external_test_id` → `source_uuid`; `id` (or the experiment row `id`) → `external_links["batbase"].external_id`. In-memory: uuid/source_uuid go to `data._provenance`. Streamed: stamped into `meta.json` |
 | `cell_name` | The test's `label` (as in `batbase_source`), unless `cellpy_meta` says otherwise |
-| Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by rewriting only its `meta.json` (`stamp_meta_document`: keys the document already has, in `cell`, each test's `cell`, and each test record, so `cell_name` lands on every test); the parquet members are copied byte for byte. `cellpy.get` has no `cell_name` keyword, so it cannot go through the build. Not reopen-and-save: a v9 load does not restore `cellpy_units`, so saving the reopened cell wrote the configured defaults (e.g. `nominal_capacity` `mAh/g` over `Ah`) and the scratch path as `loaded_from` |
+| Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by rewriting only its `meta.json` (`stamp_meta_document`: keys the document already has, in `cell`, each test's `cell`, and each test record); the parquet members are copied byte for byte. Identity keys (`uuid`, `source_uuid`, `cell_name`, `channel`, `tester_id`) are limited to the owner's compact `test_id`s when `readings_tests` is present, so siblings keep distinct identities. Shared keys (`cell_type`, …) still land on every test. `cellpy.get` has no `cell_name` keyword, so it cannot go through the build. Not reopen-and-save: a v9 load does not restore `cellpy_units`, so saving the reopened cell wrote the configured defaults (e.g. `nominal_capacity` `mAh/g` over `Ah`) and the scratch path as `loaded_from` |
 | Append to an old file | Campaign merge keeps the existing file's steps and summary; a file built before #25 keeps its wrong CE until it is rebuilt |
 
 ## `read --files` for the BatBase worker (#18)
 
-BatBase stage 6 writes `{test_id: local path}` and runs
-`read --what … --files … [--columns …] [--cycles …] --json`. It parses every
-stdout line that starts with `{`.
+BatBase stage 6 writes `{test_id: local path}` (or an object with `path` +
+`raw_uris`) and runs `read --what … --files … [--columns …] [--cycles …]
+--json`. It parses every stdout line that starts with `{`.
 
 | Topic | Decision |
 | --- | --- |
 | Which shape | Row-oriented JSON only when `--files` is set. `--file` and test ids keep the #15 objects (`columns` as `{name, unit, source}`, `data` as a map, `rows` as a count) |
+| Value shape | Legacy: path string. Cell-level graphs: `{"path": "…", "raw_uris": ["uri", …]}` — same URI→compact-id match as checkup `readings_tests`, so summary/steps rows are only that experiment's cycles |
 | `--columns` | Names in `SERIES_SOURCES` use that vocabulary (units from `cellpy_units`; `coulombic_efficiency` and `capacity_retention` are `%`). Any other name is a raw cellpy column. `--series` is rejected together with `--files` |
 | `cycle` | Moved first when the name is in the selection |
 | Defaults | No `--columns`: summary uses the five-name vocabulary; steps returns every step column, with `cycle` first if that column exists |
 | Rows | List of lists. `NaN` and `inf` become null. No default row cap (`--max-rows` still caps when you pass it). `--file` / test ids still default to 10000 |
 | Failures | One JSON line per key, including `ok: false`. Unreadable map, non-object, non-integer key, bad `--what` / `--cycles` / `--columns` exit 2 before any load |
-| API | `--files` does not build a client, does not read the token, and does not apply the path map. Paths are local paths, not URIs |
+| API | `--files` does not build a client and does not read the token. Paths are local paths, not URIs. Path map is ignored for legacy path-only maps; when any entry has `raw_uris`, optional `CELLPY_BATBASE_PATH_MAP` / `--path-map` improves matching (basename matching works without it) |
 | Partial load | v9 files open without raw rows (see #15 table); no cycle-range selection |

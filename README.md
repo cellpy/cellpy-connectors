@@ -217,7 +217,8 @@ come from the cell. `capacity_retention` is a percent of the first cycle with
 discharge capacity, or of `--retention-ref`.
 
 BatBase's worker does not use `--file`. It writes a JSON object of test id to
-a local `.cellpy` path and calls `read` with no token and no path map:
+a local `.cellpy` path (or `{path, raw_uris}` for cell-level files) and calls
+`read` with no token:
 
 ```bash
 uv run cellpy connectors batbase read --what summary --files files.json --columns cycle,discharge_capacity --json
@@ -227,6 +228,13 @@ uv run cellpy connectors batbase read --what summary --files files.json --column
 {"25195": "/data/processed/cell.cellpy"}
 ```
 
+```json
+{"25195": {"path": "/data/processed/cell.cellpy", "raw_uris": ["smb://raw/Test25195.csv"]}}
+```
+
+With `raw_uris`, summary/steps are sliced to the compact `test_id`s that match
+those raw files (same URI→compact-id rules as checkup `readings_tests`), so
+one BatBase experiment can be selected from a shared cell-level `.cellpy`.
 Each stdout line is one test. `columns` is a list of names, `units` maps each
 name to a unit or `null`, and `rows` is a list of lists. `cycle` comes first
 when it was requested. `--columns` accepts the vocabulary above and any other

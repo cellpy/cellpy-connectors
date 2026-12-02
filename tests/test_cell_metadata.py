@@ -145,16 +145,50 @@ def test_cellpy_meta_block_wins_key_by_key():
     found = cell_metadata(row)
     assert found.get_kwargs == COMMERCIAL_KWARGS
     assert found.meta == {"cell_name": "SK05A30027", "cell_type": "LGV JP3"}
+    assert found.external_id is None
+
+
+def test_cellpy_meta_maps_data_id_and_external_ids():
+    row = _commercial(
+        cellpy_meta={
+            "data_id": "20240806_LGV JP3_SK05A30027_oth_01",
+            "external_test_id": "PEC-42",
+            "id": 25195,
+            "cell_name": "SK05A30027",
+        },
+    )
+    found = cell_metadata(row)
+    assert found.meta["uuid"] == "20240806_LGV JP3_SK05A30027_oth_01"
+    assert found.meta["source_uuid"] == "PEC-42"
+    assert found.meta["cell_name"] == "SK05A30027"
+    assert found.external_id == "25195"
+    assert "data_id" not in found.meta
+    assert "id" not in found.meta
 
 
 def test_apply_cell_meta_sets_known_fields_only():
     common = SimpleNamespace(cell_name="Test13310", cell_type=None)
     test_dependent = SimpleNamespace(channel_index=None)
-    cell = SimpleNamespace(data=SimpleNamespace(meta_common=common, meta_test_dependent=test_dependent))
-    apply_cell_meta(cell, {"cell_name": "LGV JP3_SK05A30027", "channel_index": "3", "unknown": 1})
+    provenance: dict = {}
+    cell = SimpleNamespace(
+        data=SimpleNamespace(
+            meta_common=common,
+            meta_test_dependent=test_dependent,
+            _provenance=provenance,
+            external_links={},
+        )
+    )
+    apply_cell_meta(
+        cell,
+        {"cell_name": "LGV JP3_SK05A30027", "channel_index": "3", "uuid": "data-id-1", "unknown": 1},
+        external_id="99",
+    )
     assert common.cell_name == "LGV JP3_SK05A30027"
     assert test_dependent.channel_index == "3"
     assert not hasattr(common, "unknown")
+    assert provenance["uuid"] == "data-id-1"
+    assert "unknown" not in provenance
+    assert cell.data.external_links["batbase"].external_id == "99"
     apply_cell_meta("not-a-cell", {"cell_name": "x"})
 
 
@@ -162,17 +196,44 @@ def test_stamp_meta_document_sets_existing_keys_in_every_test():
     document = {
         "cell": {"cell_type": "standard", "nom_cap": 64.0},
         "tests": {
-            "0": {"cell_name": "Test13310", "cell": {"cell_type": "standard"}},
-            "1": {"cell_name": "Test13311", "cell": {"cell_type": "standard"}},
+            "0": {"test_id": 0, "cell_name": "Test13310", "uuid": None, "cell": {"cell_type": "standard"}},
+            "1": {"test_id": 1, "cell_name": "Test13311", "uuid": None, "cell": {"cell_type": "standard"}},
         },
         "cellpy_units": {"nominal_capacity": "Ah"},
     }
-    stamp_meta_document(document, {"cell_name": "LGV JP3_SK05A30027", "cell_type": "LGV JP3", "unknown": 1})
+    stamp_meta_document(
+        document,
+        {"cell_name": "LGV JP3_SK05A30027", "cell_type": "LGV JP3", "uuid": "data-0", "unknown": 1},
+        external_id="10",
+    )
     assert [test["cell_name"] for test in document["tests"].values()] == ["LGV JP3_SK05A30027"] * 2
+    assert [test["uuid"] for test in document["tests"].values()] == ["data-0"] * 2
     assert document["cell"] == {"cell_type": "LGV JP3", "nom_cap": 64.0}
     assert [test["cell"]["cell_type"] for test in document["tests"].values()] == ["LGV JP3"] * 2
     assert document["cellpy_units"] == {"nominal_capacity": "Ah"}
+    assert document["external_links"]["batbase"]["external_id"] == "10"
     assert "unknown" not in str(document)
+
+
+def test_stamp_meta_document_keeps_sibling_identity_keys():
+    document = {
+        "cell": {"cell_type": "standard"},
+        "tests": {
+            "0": {"test_id": 0, "cell_name": "old-0", "uuid": "uuid-0", "cell": {"cell_type": "standard"}},
+            "1": {"test_id": 1, "cell_name": "old-1", "uuid": "uuid-1", "cell": {"cell_type": "standard"}},
+        },
+    }
+    stamp_meta_document(
+        document,
+        {"cell_name": "owner", "uuid": "owner-data-id", "cell_type": "LGV JP3"},
+        compact_test_ids={0},
+    )
+    assert document["tests"]["0"]["cell_name"] == "owner"
+    assert document["tests"]["0"]["uuid"] == "owner-data-id"
+    assert document["tests"]["1"]["cell_name"] == "old-1"
+    assert document["tests"]["1"]["uuid"] == "uuid-1"
+    assert document["tests"]["0"]["cell"]["cell_type"] == "LGV JP3"
+    assert document["tests"]["1"]["cell"]["cell_type"] == "LGV JP3"
 
 
 # -- wiring (fake client, fake loaders) -------------------------------------

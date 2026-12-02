@@ -161,6 +161,11 @@ readings with `--source` (default `cellpy-checkup`). One raw file is loaded
 with `cellpy.get(..., instrument=loader)`. Several raw files are folded into a
 `.cellpy` file by `cellpy.readers.streaming` (jepegit/cellpy#1234) without
 holding the merged raw data in memory, so they need a cellpy that includes it.
+Both paths pass the test's cell metadata to cellpy (#25): a commercial or
+partner cell (`specific_basis: null`) loads as `cycle_mode="full_cell"` with
+an absolute nominal capacity when the test has one in Ah or mAh; an in-house
+cell gets mass and area from `specific_basis`, `cycle_mode` from `test_mode`,
+and its nominal capacity. The test's `label` becomes `cell_name`.
 Posting again updates the same readings. A test
 with no raw file, no loader or a missing file is reported and the others go
 on; the exit code is 1 if any test failed.

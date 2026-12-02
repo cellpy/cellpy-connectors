@@ -1,0 +1,344 @@
+"""BatBase cell metadata into cellpy.get during process (#25).
+
+The mapping and the wiring are tested offline with a fake BatBase client. The
+CE / C-rate tests load a synthetic PEC file with real cellpy: a 64 Ah
+commercial cell cycled at C/4 (16 A) with 99.75 % coulombic efficiency.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cellpy_connectors.batbase_results import (
+    CellMetadata,
+    CellpyTargetSpec,
+    apply_cell_meta,
+    cell_metadata,
+    parse_path_map,
+    process_test,
+)
+
+PEC_HEADER_SOURCE = Path(__file__).parent / "data" / "pec_multiple_tests" / "Test25209.csv"
+COMMERCIAL_KWARGS = {"cycle_mode": "full_cell", "nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute"}
+
+
+def _commercial(**extra):
+    row = {
+        "id": 1,
+        "device": 42,
+        "label": "LGV JP3_SK05A30027",
+        "test_mode": "n",
+        "nominal_capacity_value": 64.0,
+        "nominal_capacity_unit": "Ah",
+        "specific_basis": None,
+    }
+    row.update(extra)
+    return row
+
+
+def _in_house(basis=None, **extra):
+    row = {
+        "id": 2,
+        "device": 7,
+        "label": "20250925_siba001_01_hcicc_lif",
+        "test_mode": "i",
+        "nominal_capacity_value": 372.0,
+        "nominal_capacity_unit": "mAh/g",
+        "specific_basis": {
+            "electrode": "negative_electrode",
+            "mass": 1.2,
+            "mass_unit": "mg",
+            "area": 1.54,
+            "area_unit": "cm2",
+        }
+        if basis is None
+        else basis,
+    }
+    row.update(extra)
+    return row
+
+
+# -- mapping ------------------------------------------------------------------
+
+
+def test_commercial_full_cell_gets_absolute_nominal_capacity_and_no_mass():
+    found = cell_metadata(_commercial())
+    assert found.get_kwargs == COMMERCIAL_KWARGS
+    assert found.meta == {"cell_name": "LGV JP3_SK05A30027"}
+
+
+def test_commercial_cell_ignores_specific_nominal_capacity_and_test_mode():
+    # BatBase stores mAh/g on cell tests; with no mass that is no basis for a C-rate.
+    found = cell_metadata(_commercial(nominal_capacity_unit="mAh/g", nominal_capacity_value=150, test_mode="i"))
+    assert found.get_kwargs == {"cycle_mode": "full_cell"}
+    assert cell_metadata(_commercial(nominal_capacity_value=64000, nominal_capacity_unit="mAh")).get_kwargs == {
+        "cycle_mode": "full_cell",
+        "nominal_capacity": "64000.0 mAh",
+        "nom_cap_specifics": "absolute",
+    }
+
+
+def test_in_house_anode_half_cell_uses_specific_basis():
+    found = cell_metadata(_in_house())
+    assert found.get_kwargs == {
+        "cycle_mode": "anode",
+        "mass": "1.2 mg",
+        "area": "1.54 cm**2",
+        "nominal_capacity": "372.0 mAh/g",
+        "nom_cap_specifics": "gravimetric",
+    }
+    assert found.meta == {"cell_name": "20250925_siba001_01_hcicc_lif"}
+
+
+def test_in_house_normal_mode_and_full_cell_topology():
+    assert cell_metadata(_in_house(test_mode="n")).get_kwargs["cycle_mode"] == "cathode"
+    assert cell_metadata(_in_house(test_mode="")).get_kwargs["cycle_mode"] == "cathode"
+    assert cell_metadata(_in_house(test_mode="n", cell_type="fc")).get_kwargs["cycle_mode"] == "full_cell"
+
+
+def test_in_house_nominal_capacity_needs_its_basis():
+    no_mass = cell_metadata(_in_house(basis={"electrode": "positive_electrode", "mass": None, "area": 1.54, "area_unit": "cm2"}))
+    assert "mass" not in no_mass.get_kwargs
+    assert "nominal_capacity" not in no_mass.get_kwargs
+    areal = cell_metadata(
+        _in_house(
+            basis={"electrode": "positive_electrode", "mass": 0, "area": 1.54, "area_unit": "cm2"},
+            nominal_capacity_value=2.5,
+            nominal_capacity_unit="mAh/cm2",
+        )
+    )
+    assert areal.get_kwargs["nominal_capacity"] == "2.5 mAh/cm**2"
+    assert areal.get_kwargs["nom_cap_specifics"] == "areal"
+    energy = cell_metadata(_in_house(nominal_capacity_unit="mWh/g"))
+    assert "nominal_capacity" not in energy.get_kwargs
+
+
+def test_in_house_basis_nominal_fallback():
+    basis = {"electrode": "negative_electrode", "mass": 1.2, "mass_unit": "mg", "nominal_gravimetric": 360}
+    found = cell_metadata(_in_house(basis=basis, nominal_capacity_value=None))
+    assert found.get_kwargs["nominal_capacity"] == "360.0 mAh/g"
+
+
+def test_missing_metadata_falls_back_to_cellpy_defaults():
+    assert cell_metadata({"id": 1, "files": []}) == CellMetadata()
+    # Older BatBase: no specific_basis key at all.
+    old = _commercial()
+    del old["specific_basis"]
+    assert cell_metadata(old).get_kwargs == {}
+    assert cell_metadata(_commercial(device=None)).get_kwargs == {}
+    assert cell_metadata(_commercial(label="  ")).meta == {}
+
+
+def test_cellpy_meta_block_wins_key_by_key():
+    row = _commercial(
+        nominal_capacity_unit="mAh/g",
+        cellpy_meta={"nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute", "cell_name": "SK05A30027", "cell_type": "LGV JP3", "mass": None},
+    )
+    found = cell_metadata(row)
+    assert found.get_kwargs == COMMERCIAL_KWARGS
+    assert found.meta == {"cell_name": "SK05A30027", "cell_type": "LGV JP3"}
+
+
+def test_apply_cell_meta_sets_known_fields_only():
+    common = SimpleNamespace(cell_name="Test13310", cell_type=None)
+    test_dependent = SimpleNamespace(channel_index=None)
+    cell = SimpleNamespace(data=SimpleNamespace(meta_common=common, meta_test_dependent=test_dependent))
+    apply_cell_meta(cell, {"cell_name": "LGV JP3_SK05A30027", "channel_index": "3", "unknown": 1})
+    assert common.cell_name == "LGV JP3_SK05A30027"
+    assert test_dependent.channel_index == "3"
+    assert not hasattr(common, "unknown")
+    apply_cell_meta("not-a-cell", {"cell_name": "x"})
+
+
+# -- wiring (fake client, fake loaders) -------------------------------------
+
+
+class FakeClient:
+    def __init__(self, row):
+        self.row = row
+        self.posted = []
+
+    def get(self, endpoint, **params):
+        return self.row
+
+    def post(self, endpoint, payload):
+        self.posted.append(payload)
+        return {"created": len(payload["readings"]), "updated": 0}
+
+
+def _with_files(row, *names):
+    return {**row, "files": [{"uri": f"smb://raw/{name}", "kind": "raw", "order": i, "instrument_loader": "pec_csv"} for i, name in enumerate(names)]}
+
+
+def _raws(tmp_path, *names):
+    for name in names:
+        (tmp_path / name).write_text(name)
+    return parse_path_map(f"smb://raw={tmp_path}")
+
+
+def test_single_file_load_gets_metadata(tmp_path):
+    path_map = _raws(tmp_path, "Test13310.csv")
+    calls = []
+    cell = SimpleNamespace(data=SimpleNamespace(meta_common=SimpleNamespace(cell_name="Test13310"), meta_test_dependent=None))
+
+    def load(paths, loader, **kwargs):
+        calls.append((paths, loader, kwargs))
+        return cell
+
+    result = process_test(FakeClient(_with_files(_commercial(), "Test13310.csv")), 1, path_map=path_map, dry_run=True, load=load, extract=lambda c: [])
+    assert result.ok, result.error
+    assert calls == [([tmp_path / "Test13310.csv"], "pec_csv", COMMERCIAL_KWARGS)]
+    assert cell.data.meta_common.cell_name == "LGV JP3_SK05A30027"
+
+
+def test_streamed_create_and_append_get_metadata_and_stamp(tmp_path):
+    names = ("Test13310.csv", "Test13311.csv", "Test13387.csv")
+    path_map = _raws(tmp_path, *names)
+    existing = tmp_path / "SK05A30027.cellpy"
+    existing.write_bytes(b"old")
+    builds, appends, stamps = [], [], []
+
+    def build(paths, loader, out, mode, **kwargs):
+        builds.append((mode, kwargs))
+        out.write_bytes(b"built")
+
+    def append(old, paths, loader, out, **kwargs):
+        appends.append(kwargs)
+        out.write_bytes(b"appended")
+        return ["Test13387.csv"]
+
+    hooks = dict(
+        load=lambda *a, **k: pytest.fail("in-memory load"),
+        extract=lambda c: [],
+        build=build,
+        append=append,
+        open_built=lambda path: "cell",
+        stamp=lambda path, meta: stamps.append((path.read_bytes(), meta)),
+    )
+    client = FakeClient(_with_files(_commercial(), names[0]))
+    create = CellpyTargetSpec(target=str(tmp_path / "out.cellpy"), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names[:2]))
+    assert process_test(client, 1, path_map=path_map, cellpy_target=create, **hooks).ok
+    add = CellpyTargetSpec(target=str(tmp_path / "out2.cellpy"), mode="append", existing=str(existing), delta_uris=(f"smb://raw/{names[2]}",))
+    assert process_test(client, 1, path_map=path_map, cellpy_target=add, **hooks).ok
+    continuation = _with_files(_commercial(), *names[:2])
+    assert process_test(FakeClient(continuation), 1, path_map=path_map, dry_run=True, **hooks).ok
+
+    assert builds == [("campaign", COMMERCIAL_KWARGS), ("continuation", COMMERCIAL_KWARGS)]
+    assert appends == [COMMERCIAL_KWARGS]
+    meta = {"cell_name": "LGV JP3_SK05A30027"}
+    assert stamps == [(b"built", meta), (b"appended", meta), (b"built", meta)]
+
+
+def test_no_metadata_keeps_the_old_calls(tmp_path):
+    path_map = _raws(tmp_path, "a.csv")
+    row = _with_files({"id": 1}, "a.csv")
+    result = process_test(
+        FakeClient(row),
+        1,
+        path_map=path_map,
+        dry_run=True,
+        load=lambda paths, loader: "cell",
+        extract=lambda c: [],
+        stamp=lambda *a: pytest.fail("nothing to stamp"),
+    )
+    assert result.ok, result.error
+
+
+# -- real cellpy: wrong CE / C-rate without metadata, right with it ---------
+
+
+def _hms(seconds: float) -> str:
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{int(hours):02d}:{int(minutes):02d}:{secs:06.3f}"
+
+
+def write_pec_cycles(path: Path, *, cycles=3, amps=16.0, minutes=10, efficiency=0.9975, start=datetime(2026, 1, 9, 15)) -> Path:
+    """A PEC csv: rest, charge at ``amps``, rest, discharge at ``amps * efficiency``."""
+    header = PEC_HEADER_SOURCE.read_text().splitlines()[:46]
+    stamp = start.strftime("%m/%d/%Y %H:%M:%S")
+    rows, seconds, step = [], 0.0, 0
+    for cycle in range(1, cycles + 1):
+        charged = discharged = 0.0
+        for name, current, points in (("Rest", 0.0, 3), ("Charge", amps, minutes), ("Rest", 0.0, 3), ("Discharge", -amps * efficiency, minutes)):
+            step += 1
+            for i in range(points):
+                seconds += 60
+                charged += max(current, 0) * 1000 / 60
+                discharged += max(-current, 0) * 1000 / 60
+                voltage = 3.7 + 0.001 * i * (1 if current > 0 else -1 if current < 0 else 0)
+                now = (start + timedelta(seconds=seconds)).strftime("%m/%d/%Y %H:%M:%S")
+                rows.append(
+                    f"25209,1,ACT4,014,1,X,{step},{name},{cycle},{_hms(seconds)},{_hms(seconds)},0,"
+                    f"00:00:00.000,00:00:00.000,{now},{stamp},{voltage},{current},"
+                    f"{charged:.3f},{discharged:.3f},0,0,1" + "," * 13
+                )
+    path.write_text("\n".join(header + rows) + "\n")
+    return path
+
+
+@pytest.fixture
+def cellpy():
+    module = pytest.importorskip("cellpy")
+    pytest.importorskip("cellpy.readers.streaming")
+    return module
+
+
+def _summary(cell):
+    return cell.data.summary[["coulombic_efficiency", "charge_c_rate", "discharge_c_rate"]]
+
+
+def _process_real(tmp_path, row, names, spec=None):
+    folder = tmp_path / "raw"
+    folder.mkdir(exist_ok=True)
+    for i, name in enumerate(names):
+        write_pec_cycles(folder / name, start=datetime(2026, 1, 9 + i, 15))
+    target = tmp_path / "SK05A30027.cellpy"
+    spec = spec or CellpyTargetSpec(target=str(target))
+    client = FakeClient(_with_files(row, names[0]))
+    result = process_test(client, 1, path_map=parse_path_map(f"smb://raw={folder}"), cellpy_target=spec, extract=lambda c: [])
+    assert result.ok, result.error
+    return target
+
+
+def test_without_metadata_ce_is_inverted_and_c_rate_is_absurd(cellpy, tmp_path):
+    """The behaviour reported in #25: BatBase rows without cell metadata."""
+    old_row = {"id": 1, "label": None}
+    target = _process_real(tmp_path, old_row, ["Test13310.csv"])
+    cell = cellpy.get(str(target))
+    summary = _summary(cell)
+    assert cell.cycle_mode == "anode"
+    assert summary["coulombic_efficiency"].iloc[0] == pytest.approx(100.25, abs=0.01)
+    assert summary["charge_c_rate"].iloc[0] > 1e6
+
+
+def test_commercial_metadata_fixes_ce_and_c_rate_single_file(cellpy, tmp_path):
+    target = _process_real(tmp_path, _commercial(), ["Test13310.csv"])
+    cell = cellpy.get(str(target))
+    summary = _summary(cell)
+    assert cell.cycle_mode == "full_cell"
+    assert cell.cell_name == "LGV JP3_SK05A30027"
+    assert cell.data.meta_common.nom_cap == pytest.approx(64.0)
+    assert cell.data.meta_common.nom_cap_specifics == "absolute"
+    assert summary["coulombic_efficiency"].tolist() == pytest.approx([99.75] * 3, abs=0.01)
+    assert summary["charge_c_rate"].tolist() == pytest.approx([0.25] * 3, abs=1e-3)
+    assert summary["discharge_c_rate"].tolist() == pytest.approx([0.249] * 3, abs=1e-3)
+
+
+def test_commercial_metadata_fixes_ce_and_c_rate_cell_level(cellpy, tmp_path):
+    names = ["Test13310.csv", "Test13311.csv"]
+    target = tmp_path / "SK05A30027.cellpy"
+    spec = CellpyTargetSpec(target=str(target), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names))
+    _process_real(tmp_path, _commercial(), names, spec=spec)
+    cell = cellpy.get(str(target))
+    summary = _summary(cell)
+    assert cell.cycle_mode == "full_cell"
+    assert cell.cell_name == "LGV JP3_SK05A30027"
+    assert len(summary) == 6
+    assert summary["coulombic_efficiency"].tolist() == pytest.approx([99.75] * 6, abs=0.01)
+    assert summary["charge_c_rate"].tolist() == pytest.approx([0.25] * 6, abs=1e-3)
+    assert len(cell.data.raw) == len(cellpy.get(str(tmp_path / "raw" / names[0]), instrument="pec_csv").data.raw) * 2

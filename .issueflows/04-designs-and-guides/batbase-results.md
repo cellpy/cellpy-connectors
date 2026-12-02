@@ -51,6 +51,23 @@ those values. The metadata adapter already reads the file pointers
 | `read` | `summary`, `steps`, or `meta` as one JSON object per line. `--file` does not call the API and prints column-oriented JSON. `TEST_IDS` uses the primary `kind=cellpy` file. `--files` is the BatBase worker contract (row-oriented JSON, no API, no path map); see below. Series names and units live in this package (`cellpy_units`, not hard-coded). `read` writes nothing |
 | Partial load | `read` opens v9 (zip) files with `load_raw=False` (jepegit/cellpy#1234): steps, summary and metadata only. HDF5 files are still loaded whole |
 
+## Cell metadata into `cellpy.get` (#25)
+
+Without metadata cellpy loads every cell as `cycle_mode="anode"` with mass
+1.0 and a default gravimetric nominal capacity: commercial full cells got
+inverted CE (100.25 % instead of 99.75 %) and C-rates around 1e7.
+
+| Topic | Decision |
+| --- | --- |
+| Source | The `api/test-experiment/<id>/` row `process_test` already reads; no extra request. `cell_metadata(row)` → `CellMetadata(get_kwargs, meta)`, cellpy-free |
+| Commercial / partner | `specific_basis: null` with a `device`: `cycle_mode="full_cell"`; `nominal_capacity="<v> Ah"` (or mAh) + `nom_cap_specifics="absolute"` only when the test's `nominal_capacity_unit` is absolute. No mass is passed (cellpy's own default stays in `meta_common.mass`) |
+| In-house | `specific_basis` object: `mass` / `area` as unit strings (`"1.2 mg"`, `"1.54 cm**2"`); `cycle_mode` from `test_mode` (`i` → anode, `n` or blank → cathode, or full_cell when the row has `cell_type="fc"`); nominal capacity from the test (mAh/g, Ah/g, mAh/mg → gravimetric, mAh/cm2 → areal, Ah/mAh → absolute), else `specific_basis.nominal_gravimetric` / `nominal_areal`. Gravimetric needs a mass and areal an area, else it is dropped. Energy units are dropped |
+| Unknown | No `specific_basis` key (older BatBase) or no `device`: nothing is passed; cellpy keeps its defaults |
+| `cellpy_meta` | Optional object on the row. Keys in `GET_META_KEYS` override the `cellpy.get` keywords; other keys are set on `meta_common` / `meta_test_dependent` when the attribute exists. Lets BatBase send Ah capacity, cell name, type, chemistry, lot without a device endpoint |
+| `cell_name` | The test's `label` (as in `batbase_source`), unless `cellpy_meta` says otherwise |
+| Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by reopening it with `load_raw=False` and saving (cellpy copies the raw member) |
+| Append to an old file | Campaign merge keeps the existing file's steps and summary; a file built before #25 keeps its wrong CE until it is rebuilt |
+
 ## `read --files` for the BatBase worker (#18)
 
 BatBase stage 6 writes `{test_id: local path}` and runs

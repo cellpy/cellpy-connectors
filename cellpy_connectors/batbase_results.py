@@ -14,6 +14,8 @@ For each BatBase test id:
    cell-level create / rebuild / append (``plan_ingest``, #20), go through
    ``cellpy.readers.streaming`` instead, which writes the ``.cellpy`` file
    without holding the merged raw data in memory (jepegit/cellpy#1234).
+   Both get the test's cell metadata (cycle mode, mass, area, nominal
+   capacity; `cell_metadata`), so CE and C-rates use the right basis.
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
    (capacity Ah, dc_resistance mOhm, ocv V).
 4. When a ``.cellpy`` target is set, write that file atomically (callers
@@ -49,6 +51,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import unquote, urlparse
 
+from cellpy_connectors.batbase_source import _cycle_mode, _text
 from cellpy_connectors.errors import ConnectorError
 
 DEFAULT_SOURCE = "cellpy-checkup"
@@ -180,6 +183,120 @@ def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
             }
         )
     return items
+
+
+# -- cell metadata (#25) -------------------------------------------------
+
+#: Metadata keys that go to ``cellpy.get`` (steps and summary depend on them).
+GET_META_KEYS = ("cycle_mode", "nominal_capacity", "nom_cap_specifics", "mass", "area")
+
+#: BatBase ``nominal_capacity_unit`` → cellpy ``nom_cap_specifics``. Energy and
+#: volumetric units have no cellpy nominal capacity and are dropped.
+_NOM_CAP_SPECIFICS = {
+    "Ah": "absolute",
+    "mAh": "absolute",
+    "Ah/g": "gravimetric",
+    "mAh/g": "gravimetric",
+    "mAh/mg": "gravimetric",
+    "mAh/cm2": "areal",
+}
+
+
+@dataclass(frozen=True)
+class CellMetadata:
+    """BatBase's cell metadata in cellpy terms.
+
+    ``get_kwargs`` go to ``cellpy.get`` and the streaming builders. ``meta``
+    is set on the loaded cell's ``meta_common`` / ``meta_test_dependent``.
+    """
+
+    get_kwargs: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def _positive(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _pint_unit(unit: str) -> str:
+    return unit.replace("cm2", "cm**2")
+
+
+def _experiment_nominal_capacity(row: dict[str, Any]) -> tuple[str, str] | None:
+    value = _positive(row.get("nominal_capacity_value"))
+    unit = _text(row.get("nominal_capacity_unit"))
+    specifics = _NOM_CAP_SPECIFICS.get(unit or "")
+    if value is None or specifics is None:
+        return None
+    return f"{value} {_pint_unit(unit)}", specifics
+
+
+def cell_metadata(row: dict[str, Any]) -> CellMetadata:
+    """Map an ``api/test-experiment/<id>/`` row to cellpy load metadata.
+
+    ``specific_basis`` is an object for in-house lab cells and ``null`` for
+    other devices. A ``null`` basis with a ``device`` is a commercial or
+    partner cell: ``cycle_mode="full_cell"``, and an absolute (Ah / mAh)
+    nominal capacity when the test has one. No mass is passed for those.
+    In-house cells get mass and area from the basis, ``cycle_mode`` from
+    ``test_mode``, and a nominal capacity only when its mass or area is known.
+    A row without ``specific_basis`` (older BatBase) passes nothing, so cellpy
+    keeps its defaults. ``label`` becomes ``cell_name``. A ``cellpy_meta``
+    object, when BatBase sends one, wins key by key.
+    """
+    get_kwargs: dict[str, Any] = {}
+    meta: dict[str, Any] = {}
+    basis = row.get("specific_basis")
+    nominal = _experiment_nominal_capacity(row)
+    if "specific_basis" in row and basis is None and row.get("device") is not None:
+        get_kwargs["cycle_mode"] = "full_cell"
+        if nominal is not None and nominal[1] == "absolute":
+            get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
+    elif isinstance(basis, dict):
+        # A blank test_mode is BatBase's "normal".
+        cycle_mode = _cycle_mode(_text(row.get("test_mode")) or "n", _text(row.get("cell_type")))
+        if cycle_mode:
+            get_kwargs["cycle_mode"] = cycle_mode
+        mass = _positive(basis.get("mass"))
+        area = _positive(basis.get("area"))
+        if mass is not None:
+            get_kwargs["mass"] = f"{mass} {_text(basis.get('mass_unit')) or 'mg'}"
+        if area is not None:
+            get_kwargs["area"] = f"{area} {_pint_unit(_text(basis.get('area_unit')) or 'cm2')}"
+        if nominal is None and _positive(basis.get("nominal_gravimetric")):
+            nominal = (f"{_positive(basis['nominal_gravimetric'])} mAh/g", "gravimetric")
+        if nominal is None and _positive(basis.get("nominal_areal")):
+            nominal = (f"{_positive(basis['nominal_areal'])} mAh/cm**2", "areal")
+        known = {"absolute": True, "gravimetric": mass is not None, "areal": area is not None}
+        if nominal is not None and known[nominal[1]]:
+            get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
+    label = _text(row.get("label"))
+    if label:
+        meta["cell_name"] = label
+    extra = row.get("cellpy_meta")
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            if value is None or value == "":
+                continue
+            (get_kwargs if key in GET_META_KEYS else meta)[key] = value
+    return CellMetadata(get_kwargs=get_kwargs, meta=meta)
+
+
+def apply_cell_meta(cell, meta: dict[str, Any]) -> None:
+    """Set ``meta`` on ``meta_common``, else ``meta_test_dependent``. Unknown keys are skipped."""
+    data = getattr(cell, "data", None)
+    holders = [getattr(data, name, None) for name in ("meta_common", "meta_test_dependent")]
+    for key, value in meta.items():
+        for holder in holders:
+            if holder is not None and hasattr(holder, key):
+                setattr(holder, key, value)
+                break
 
 
 @dataclass(frozen=True)
@@ -335,11 +452,11 @@ def _default_save(cell, path: Path) -> None:
     cell.save(path, overwrite=True)
 
 
-def _default_load(paths: list[Path], loader: str):
+def _default_load(paths: list[Path], loader: str, **get_kwargs):
     import cellpy
 
     target = [str(p) for p in paths]
-    return cellpy.get(target if len(target) > 1 else target[0], instrument=loader)
+    return cellpy.get(target if len(target) > 1 else target[0], instrument=loader, **get_kwargs)
 
 
 def _streaming():
@@ -353,16 +470,30 @@ def _streaming():
     return streaming
 
 
-def _default_build(paths: list[Path], loader: str, out: Path, mode: str) -> None:
+def _default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs) -> None:
     _streaming().build_cellpy_file(
-        [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader
+        [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader, **get_kwargs
     )
 
 
-def _default_append(existing: Path, paths: list[Path], loader: str, out: Path) -> list[str]:
+def _default_append(existing: Path, paths: list[Path], loader: str, out: Path, **get_kwargs) -> list[str]:
     return _streaming().append_to_cellpy_file(
-        existing, [str(p) for p in paths], mode="campaign", out=out, instrument=loader
+        existing, [str(p) for p in paths], mode="campaign", out=out, instrument=loader, **get_kwargs
     )
+
+
+def _default_stamp(path: Path, meta: dict[str, Any]) -> None:
+    """Set ``meta`` on a streamed ``.cellpy`` in place.
+
+    Opened without raw rows; cellpy copies the raw member over on save.
+    """
+    import cellpy
+
+    cell = cellpy.get(str(path), load_raw=False)
+    apply_cell_meta(cell, meta)
+    stamped = path.with_name(f"{path.stem}.meta{path.suffix}")
+    cell.save(stamped, overwrite=True)
+    os.replace(stamped, path)
 
 
 def _default_open_built(path: Path):
@@ -512,21 +643,22 @@ def _stream_ingest(
     mode: str,
     spec: CellpyTargetSpec | None,
     path_map: list[tuple[str, str]],
-    build: Callable[[list[Path], str, Path, str], None],
-    append: Callable[[Path, list[Path], str, Path], list[str]],
+    build: Callable[..., None],
+    append: Callable[..., list[str]],
+    get_kwargs: dict[str, Any],
 ) -> None:
     """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory."""
     if spec is not None and spec.mode == "append":
         existing = _existing_cellpy(spec, path_map)
         if not paths:
             raise ProcessingError("append mode needs at least one new raw path.")
-        if not append(existing, paths, loader, out):
+        if not append(existing, paths, loader, out, **get_kwargs):
             # cellpy found every delta file already recorded in ``existing``.
             shutil.copyfile(existing, out)
         return
     if not paths:
         raise ProcessingError(f"{spec.mode if spec else 'load'} needs at least one raw path.")
-    build(paths, loader, out, mode)
+    build(paths, loader, out, mode, **get_kwargs)
 
 
 def process_test(
@@ -538,12 +670,13 @@ def process_test(
     dry_run: bool = False,
     cellpy_target: str | CellpyTargetSpec | None = None,
     cellpy_root: Path | None = None,
-    load: Callable[[list[Path], str], Any] = _default_load,
+    load: Callable[..., Any] = _default_load,
     extract: Callable[[Any], Any] = _default_extract,
     save: Callable[[Any, Path], None] = _default_save,
-    build: Callable[[list[Path], str, Path, str], None] = _default_build,
-    append: Callable[[Path, list[Path], str, Path], list[str]] = _default_append,
+    build: Callable[..., None] = _default_build,
+    append: Callable[..., list[str]] = _default_append,
     open_built: Callable[[Path], Any] = _default_open_built,
+    stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
@@ -560,6 +693,10 @@ def process_test(
     use ``build`` in continuation mode. The streamed file is built in a
     scratch folder, read back with ``open_built`` for the readings, and moved
     onto the target; a dry run discards it.
+
+    The test's cell metadata (`cell_metadata`) goes to ``load`` / ``build`` /
+    ``append`` as ``cellpy.get`` keywords. Its ``meta`` part is set on the
+    loaded cell, or on the streamed file with ``stamp``.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
@@ -573,6 +710,7 @@ def process_test(
     )
     try:
         row = client.get(f"test-experiment/{test_id}")
+        metadata = cell_metadata(row)
         uris, loader = raw_files(row)
         result.files, result.loader = uris, loader
         # Cell-level create/rebuild may load sibling-test raws from ``manifest``;
@@ -614,7 +752,8 @@ def process_test(
 
         mode = _streamed_mode(spec, load_paths)
         if mode is None:
-            cell = load(load_paths, loader)
+            cell = load(load_paths, loader, **metadata.get_kwargs)
+            apply_cell_meta(cell, metadata.meta)
             result.readings = readings_payload(test_id, extract(cell))
             if destination is not None:
                 _record_target(result, spec, destination)
@@ -637,7 +776,10 @@ def process_test(
                     path_map=path_map,
                     build=build,
                     append=append,
+                    get_kwargs=metadata.get_kwargs,
                 )
+                if metadata.meta:
+                    stamp(built, metadata.meta)
                 result.readings = readings_payload(test_id, extract(open_built(built)))
                 if destination is not None:
                     _record_target(result, spec, destination)

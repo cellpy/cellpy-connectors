@@ -39,6 +39,7 @@ batbase = "cellpy_connectors.batbase_source:BatBaseMetadataSource"
 
 [dependency-groups]
 dev = [
+    "cellpy",
     "pytest",
 ]
 
@@ -49,3 +50,6 @@ packages = ["cellpy_connectors"]
 minversion = "6.0"
 testpaths = ["tests"]
 addopts = "-v"
+
+[tool.uv.sources]
+cellpy = { git = "https://github.com/jepegit/cellpy", rev = "3575617140e32f524556d41e1ee7d27585559e92" }

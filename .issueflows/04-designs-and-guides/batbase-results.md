@@ -24,8 +24,10 @@ those values. The metadata adapter already reads the file pointers
 | Errors | per test: reported in `ProcessResult.error`, the batch goes on, exit code 1 if any failed. `BatBaseAuthError` is raised (every test would fail) |
 | Token | `CELLPY_BATBASE_TOKEN` / `access_token=`: a pre-issued bearer token, used as is, never refreshed. For BatBase's worker, which runs `process` as the requesting user |
 | Not `SupportsMetadataPush` | `register(MetaRecord)` pushes a description; readings are measured values with their own endpoint |
-| cellpy dependency | still lazy: imported only when a test is actually loaded |
-| Cell-level create / append / rebuild (#20, #23) | `plan_ingest(manifest, current)` → `create` / `append` / `rebuild` / `skip`; `load_merged_cell` loads **one raw at a time** (or existing `.cellpy` + new raws) and campaign-`merge`s. Never `cellpy.get([all historical raws])` on the append path. BatBase stores the ingested stamp manifest (`ife-bat/batbase#1247`). `--cellpy-targets` may include ordered `manifest` (create/rebuild) and `delta` (append) URI lists that span sibling tests on the same cell; those URIs are resolved via `path_map`, not only the owner test's `files[]` (#23). Loader still comes from the owner test. Check-up readings are still posted under the owner `test_id` (multi-test attribution is a follow-up). Does not wait on jepegit/cellpy#1226 |
+| cellpy dependency | still lazy: imported only when a test is actually loaded. Multi-file and cell-level processing need `cellpy.readers.streaming` (#1234); the dev group pins cellpy to that merge commit |
+| Several raw files, no ingest mode | One test resumed across files: `build_cellpy_file(mode="continuation")`. One raw file is still a plain in-memory `cellpy.get` + `save` |
+| Readings from a streamed file | Reopened with `cellpy.get(path, load_raw=False)` plus only the last raw row (last parquet row group), because `checkup_readings` takes the OCV from that row |
+| Cell-level create / append / rebuild (#20, #23) | `plan_ingest(manifest, current)` → `create` / `append` / `rebuild` / `skip`. `process_test` streams these with cellpy's bounded-memory API (jepegit/cellpy#1234): create / rebuild → `build_cellpy_file(manifest, mode="campaign")`; append → `append_to_cellpy_file(existing, delta, mode="campaign")` (cellpy skips delta files already recorded by name, size and mtime; if none are new, the existing file is copied through). The merged raw frame is never held in memory, so peak memory follows the largest single raw file, not the cell. `load_merged_cell` (in-memory `merge` fold) was removed. BatBase stores the ingested stamp manifest (`ife-bat/batbase#1247`). `--cellpy-targets` may include ordered `manifest` (create/rebuild) and `delta` (append) URI lists that span sibling tests on the same cell; those URIs are resolved via `path_map`, not only the owner test's `files[]` (#23). Loader still comes from the owner test. Check-up readings are still posted under the owner `test_id` (multi-test attribution is a follow-up) |
 | Summary cycle column (#22) | `read` looks up `cycle_num`, then `cycle_index`, then `cycle` before the DataFrame index, so cellpy v9 0-based indexes do not leak as cycle numbers |
 
 ## Alternatives rejected
@@ -44,10 +46,10 @@ those values. The metadata adapter already reads the file pointers
 | Loader | `effective_instrument_loader`, else `instrument_loader`. Never sent back on PUT/PATCH. Mixed non-empty loaders are still an error |
 | Who stores the `.cellpy` row | BatBase's worker, from the `cellpy` object in stdout. This CLI does not POST `TestDataFile` |
 | `--cellpy-targets` | JSON object, test id → path, or `-` for stdin. Usage errors exit 2 before any load. Optional `--cellpy-root` refuses a resolved path outside that directory |
-| Write | Same-folder `.<stem>.<pid>.partial.cellpy`, then `os.replace`. Failure deletes the partial, keeps the old file, and does not post readings. A failed post after a good replace leaves `cellpy.written` true |
+| Write | In-memory: same-folder `.<stem>.<pid>.partial.cellpy`, then `os.replace`. Streamed: built in a same-folder `.<stem>.partial-*` temp directory (cellpy spools raw parquet parts there too), readings extracted, then `os.replace`; a dry run builds in the system temp folder and discards it. Failure removes the partial, keeps the old file, and does not post readings. A failed post after a good replace leaves `cellpy.written` true |
 | `raw_inputs` | `size` and UTC `mtime` of each raw file actually opened. Present with or without a target. `cellpy` is null when there is no target |
 | `read` | `summary`, `steps`, or `meta` as one JSON object per line. `--file` does not call the API and prints column-oriented JSON. `TEST_IDS` uses the primary `kind=cellpy` file. `--files` is the BatBase worker contract (row-oriented JSON, no API, no path map); see below. Series names and units live in this package (`cellpy_units`, not hard-coded). `read` writes nothing |
-| Partial load | Not available. cellpy v9 `load` always reads raw, steps, and summary (`selector` is ignored), so `read` loads the whole file |
+| Partial load | `read` opens v9 (zip) files with `load_raw=False` (jepegit/cellpy#1234): steps, summary and metadata only. HDF5 files are still loaded whole |
 
 ## `read --files` for the BatBase worker (#18)
 
@@ -64,4 +66,4 @@ stdout line that starts with `{`.
 | Rows | List of lists. `NaN` and `inf` become null. No default row cap (`--max-rows` still caps when you pass it). `--file` / test ids still default to 10000 |
 | Failures | One JSON line per key, including `ok: false`. Unreadable map, non-object, non-integer key, bad `--what` / `--cycles` / `--columns` exit 2 before any load |
 | API | `--files` does not build a client, does not read the token, and does not apply the path map. Paths are local paths, not URIs |
-| Partial load | Still out of scope. cellpy v9 reads the whole file |
+| Partial load | v9 files open without raw rows (see #15 table); no cycle-range selection |

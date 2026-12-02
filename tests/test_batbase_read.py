@@ -635,10 +635,8 @@ def test_cli_files_combined_with_file_or_test_id_exits_2():
 def test_read_integration_against_pec_multiple_tests(tmp_path):
     cellpy = pytest.importorskip("cellpy")
     pytest.importorskip("cellpy.utils.readings")
-    installed = Path(cellpy.__file__).resolve().parents[2] / "testdata" / "data" / "pec_multiple_tests"
-    sibling = Path(__file__).resolve().parents[2] / "cellpy" / "testdata" / "data" / "pec_multiple_tests"
-    folder = installed if installed.is_dir() else sibling
-    sources = sorted(folder.glob("*.csv")) if folder.is_dir() else []
+    folder = Path(__file__).parent / "data" / "pec_multiple_tests"
+    sources = sorted(folder.glob("*.csv"))
     if not sources:
         pytest.skip("pec_multiple_tests is not available")
     # One file is enough to compare summary columns; the folder is the fixture the issue names.

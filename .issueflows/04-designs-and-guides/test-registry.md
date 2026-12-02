@@ -81,7 +81,13 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_batbase_read.py::test_cli_files_map_matches_the_batbase_worker_contract | no | | cli batbase read --files | #18 | BatBase argv order; no API; bad path map ignored |
 | tests/test_batbase_read.py::test_cli_files_one_bad_file_still_prints_every_key | no | | cli batbase read --files | #18 | exit 1; every key has a line |
 | tests/test_batbase_read.py::test_cli_files_usage_errors_exit_2_before_load | no | | cli batbase read --files | #18 | exit 2 before load |
-| tests/test_batbase_read.py::test_read_integration_against_pec_multiple_tests | no | | read_cellpy vs cellpy summary | #15 #18 | skips without cellpy and the pec fixture |
+| tests/test_batbase_read.py::test_read_integration_against_pec_multiple_tests | no | | read_cellpy vs cellpy summary | #15 #18 | skips without cellpy; fixture vendored in tests/data |
+| tests/test_streaming_ingest.py::test_create_streams_the_whole_manifest | no | | process_test create → build_cellpy_file | #20 | real cellpy (#1234); summary, steps and readings (incl. OCV) equal the in-memory campaign merge |
+| tests/test_streaming_ingest.py::test_create_then_append_matches_a_full_create | no | | process_test append → append_to_cellpy_file | #20 | real cellpy; create(2) + append(1) equals create(3) |
+| tests/test_streaming_ingest.py::test_append_of_recorded_files_rewrites_nothing_new | no | | append no-op path | #20 | cellpy returns [] → existing copied through |
+| tests/test_streaming_ingest.py::test_open_built_reads_only_the_last_raw_row | no | | _default_open_built | #20 | one raw row, same readings as a full load |
+| tests/test_streaming_ingest.py::test_read_opens_a_built_cell_without_raw_rows | no | | read _default_load_cellpy | #20 | load_raw=False for v9 |
+| tests/test_batbase_results.py::test_streamed_build_failure_keeps_the_old_file | no | | process_test streamed write | #20 | fake build; no partial left, no post |
 
 **Columns**
 

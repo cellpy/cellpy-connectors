@@ -187,3 +187,42 @@ def test_read_opens_a_built_cell_without_raw_rows(raws, tmp_path):
     )
     assert result.ok, result.error
     assert sorted(result.meta["raw_file_names"]) == sorted(NAMES)
+
+
+def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_path):
+    """batbase#1259: per-test slices match standalone cellpy.get(f) readings, not the cell tail."""
+    target = tmp_path / "processed" / "cell.cellpy"
+    uris = _uris(raws)
+    readings_tests = {
+        25195: (uris[0],),
+        25205: (uris[1],),
+        25209: (uris[2],),
+    }
+    result, client = _process(
+        raws,
+        target,
+        {"mode": "create", "manifest_uris": uris, "readings_tests": readings_tests},
+    )
+    assert result.ok, result.error
+    assert result.cellpy["written"] is True
+    assert [c.test_id for c in result.companion_results] == [25205, 25209]
+
+    standalone = {
+        exp_id: checkup_readings(cellpy.get(str(path), instrument="pec_csv"))
+        for exp_id, path in zip((25195, 25205, 25209), raws, strict=True)
+    }
+    by_id = {result.test_id: result, **{c.test_id: c for c in result.companion_results}}
+    for exp_id, expected in standalone.items():
+        actual = by_id[exp_id].readings
+        assert [(r["experiment"], r["name"], r["unit"]) for r in actual] == [
+            (exp_id, r.name, r.unit) for r in expected
+        ]
+        for got, want in zip(actual, expected, strict=True):
+            assert got["value"] == pytest.approx(want.value)
+
+    # Confirm owner (25195) did NOT receive the last test's (25209) OCV.
+    owner_ocv = next(r["value"] for r in by_id[25195].readings if r["name"] == "ocv")
+    last_ocv = next(r["value"] for r in by_id[25209].readings if r["name"] == "ocv")
+    assert owner_ocv != pytest.approx(last_ocv)
+    assert [p["readings"][0]["experiment"] for p in client.posted] == [25195, 25205, 25209]
+

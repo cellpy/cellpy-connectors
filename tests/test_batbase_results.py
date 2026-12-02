@@ -816,3 +816,112 @@ def test_append_still_errors_when_delta_uri_cannot_be_resolved(tmp_path):
     assert not result.ok
     assert "append delta uris not found locally" in result.error
     assert "smb://raw/missing.csv" in result.error
+
+
+def test_parse_cellpy_targets_accepts_and_validates_readings_tests():
+    parsed = parse_cellpy_targets(
+        json.dumps(
+            {
+                "10": {
+                    "target": "/data/processed/lion/SK05.cellpy",
+                    "mode": "create",
+                    "manifest": ["smb://raw/a.csv", "smb://raw/b.csv"],
+                    "readings_tests": {
+                        "10": ["smb://raw/a.csv"],
+                        "11": ["smb://raw/b.csv"],
+                    },
+                }
+            }
+        ),
+        [10],
+    )
+    assert parsed[10].readings_tests == {
+        10: ("smb://raw/a.csv",),
+        11: ("smb://raw/b.csv",),
+    }
+
+    with pytest.raises(ValueError, match="readings_tests must be an object"):
+        parse_cellpy_targets(
+            json.dumps({"10": {"target": "/x.cellpy", "readings_tests": ["a"]}}),
+            [10],
+        )
+    with pytest.raises(ValueError, match="not an integer"):
+        parse_cellpy_targets(
+            json.dumps({"10": {"target": "/x.cellpy", "readings_tests": {"bad": ["a"]}}}),
+            [10],
+        )
+
+
+def test_streamed_readings_tests_posts_owner_and_companions(tmp_path):
+    raw_a = tmp_path / "Test1.csv"
+    raw_b = tmp_path / "Test2.csv"
+    raw_a.write_text("a")
+    raw_b.write_text("b")
+    target = tmp_path / "cell.cellpy"
+    streaming = FakeStreaming()
+    client = FakeClient({10: _row(_file("smb://raw/Test1.csv"))})
+    seen_slices = []
+
+    def fake_slices(path, readings_tests, path_map):
+        seen_slices.append((path.name, readings_tests))
+        return {10: "slice-10", 11: "slice-11"}
+
+    def fake_extract(cell):
+        if cell == "slice-10":
+            return [FakeReading("capacity", 42.0, "Ah", 1, "owner")]
+        if cell == "slice-11":
+            return [FakeReading("capacity", 38.5, "Ah", 10, "companion")]
+        raise AssertionError(f"unexpected slice {cell!r}")
+
+    result = process_test(
+        client,
+        10,
+        path_map=[("smb://raw", str(tmp_path))],
+        cellpy_target=CellpyTargetSpec(
+            target=str(target),
+            mode="create",
+            manifest_uris=("smb://raw/Test1.csv", "smb://raw/Test2.csv"),
+            readings_tests={
+                10: ("smb://raw/Test1.csv",),
+                11: ("smb://raw/Test2.csv",),
+            },
+        ),
+        build=streaming.build,
+        append=streaming.append,
+        open_built_slices=fake_slices,
+        extract=fake_extract,
+        stamp=lambda p, m: None,
+    )
+    assert result.ok, result.error
+    assert result.cellpy["written"] is True
+    assert result.readings == [
+        {
+            "experiment": 10,
+            "name": "capacity",
+            "value": 42.0,
+            "unit": "Ah",
+            "text": "cycle 1: owner",
+        }
+    ]
+    assert len(result.companion_results) == 1
+    comp = result.companion_results[0]
+    assert comp.ok
+    assert comp.test_id == 11
+    assert comp.files == ["smb://raw/Test2.csv"]
+    assert comp.readings == [
+        {
+            "experiment": 11,
+            "name": "capacity",
+            "value": 38.5,
+            "unit": "Ah",
+            "text": "cycle 10: companion",
+        }
+    ]
+    assert len(client.posted) == 2
+    assert client.posted[0][1]["readings"][0]["experiment"] == 10
+    assert client.posted[1][1]["readings"][0]["experiment"] == 11
+    assert seen_slices[0][1] == {
+        10: ("smb://raw/Test1.csv",),
+        11: ("smb://raw/Test2.csv",),
+    }
+

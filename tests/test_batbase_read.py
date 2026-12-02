@@ -793,6 +793,38 @@ def test_files_raw_uris_slices_summary_to_one_test(tmp_path):
     assert "none of its raw files matched" in missing.error
 
 
+def test_files_raw_uris_requires_test_id_column(tmp_path):
+    pd = pytest.importorskip("pandas")
+    path = tmp_path / "cell.cellpy"
+    path.write_bytes(b"x")
+    summary = pd.DataFrame(
+        {
+            "cycle_num": [1, 2, 1, 2],
+            "discharge_capacity_absolute": [10.0, 9.0, 20.0, 19.0],
+            "charge_capacity_absolute": [11.0, 10.0, 21.0, 20.0],
+            "coulombic_efficiency": [90.0, 91.0, 95.0, 96.0],
+        }
+    )
+    cell = Cell(summary)
+    cell.data.raw_data_files = [FileId("TestA.csv"), FileId("TestB.csv")]
+    result = read_cellpy(
+        path,
+        uri=str(path),
+        test_id=10,
+        what="summary",
+        series=None,
+        columns=("cycle", "discharge_capacity"),
+        cycles=None,
+        retention_ref=None,
+        max_rows=None,
+        layout="rows",
+        load=lambda _p: cell,
+        raw_uris=("smb://raw/TestB.csv",),
+    )
+    assert result.ok is False
+    assert "no test_id column" in result.error
+
+
 def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
     good = tmp_path / "good.cellpy"
     good.write_bytes(b"x")

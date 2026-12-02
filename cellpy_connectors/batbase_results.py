@@ -1595,7 +1595,12 @@ def _slice_frame_for_uris(
     raw_uris: tuple[str, ...],
     path_map: list[tuple[str, str]],
 ):
-    """Filter summary/steps to compact ids that match ``raw_uris`` (batbase graphs)."""
+    """Filter summary/steps to compact ids that match ``raw_uris`` (batbase graphs).
+
+    Requires a ``test_id`` column on the frame. Cycle-number fallbacks are not
+    used: cycle indices restart per test in campaign files, so filtering by
+    ``cycle_num`` alone would keep sibling experiments' rows.
+    """
     data = getattr(cell, "data", None)
     raw_files = getattr(data, "raw_data_files", None) or []
     matched = _match_compact_test_ids(raw_files, {test_id: raw_uris}, path_map)
@@ -1604,20 +1609,12 @@ def _slice_frame_for_uris(
         raise ProcessingError(
             f"Test {test_id}: none of its raw files matched the .cellpy file."
         )
-    if frame is not None and _has_column(frame, "test_id"):
-        return frame[frame["test_id"].isin(tids)]
-    if what == "summary":
-        steps = getattr(data, "steps", None)
-        if (
-            steps is not None
-            and _has_column(steps, "test_id")
-            and _has_column(steps, "cycle_num")
-            and _has_column(frame, "cycle_num")
-        ):
-            exp_steps = steps[steps["test_id"].isin(tids)]
-            cycles = set(exp_steps["cycle_num"].unique())
-            return frame[frame["cycle_num"].isin(cycles)]
-    return frame
+    if frame is None or not _has_column(frame, "test_id"):
+        raise ProcessingError(
+            f"Test {test_id}: {what} has no test_id column; cannot select one "
+            "experiment from this cell-level .cellpy file."
+        )
+    return frame[frame["test_id"].isin(tids)]
 
 
 def _select_rows(

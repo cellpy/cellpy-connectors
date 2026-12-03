@@ -52,4 +52,4 @@ testpaths = ["tests"]
 addopts = "-v"
 
 [tool.uv.sources]
-cellpy = { git = "https://github.com/jepegit/cellpy", rev = "3575617140e32f524556d41e1ee7d27585559e92" }
+cellpy = { git = "https://github.com/jepegit/cellpy", rev = "ce5f9eb6c6545b99dd7bab778c34663994c6eee3" }

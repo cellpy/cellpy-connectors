@@ -26,4 +26,4 @@ to grow over time.
 
 | Tool | What it does | When to use |
 | --- | --- | --- |
-| _(none yet)_ | | |
+| `chunk_rss_probe.py` | Peak RSS / time of `process_test` on one PEC export: whole-file vs `chunk_rows` (200k, 50k, core-only); `--repeat N` synthesizes a big export from a small one | Sizing `CELLPY_CONNECTORS_CHUNK_*` or a worker's `MemoryMax`; checking a cellpy bump keeps chunked reads bounded |

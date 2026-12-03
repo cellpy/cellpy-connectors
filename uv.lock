@@ -99,8 +99,8 @@ wheels = [
 
 [[package]]
 name = "cellpy"
-version = "2.1.6.post9.dev0+35756171"
-source = { git = "https://github.com/jepegit/cellpy?rev=3575617140e32f524556d41e1ee7d27585559e92#3575617140e32f524556d41e1ee7d27585559e92" }
+version = "2.1.6.post15.dev0+ce5f9eb6"
+source = { git = "https://github.com/jepegit/cellpy?rev=ce5f9eb6c6545b99dd7bab778c34663994c6eee3#ce5f9eb6c6545b99dd7bab778c34663994c6eee3" }
 dependencies = [
     { name = "cellpycore" },
     { name = "charset-normalizer" },
@@ -161,7 +161,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "cellpy", git = "https://github.com/jepegit/cellpy?rev=3575617140e32f524556d41e1ee7d27585559e92" },
+    { name = "cellpy", git = "https://github.com/jepegit/cellpy?rev=ce5f9eb6c6545b99dd7bab778c34663994c6eee3" },
     { name = "pytest" },
 ]
 

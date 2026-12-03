@@ -169,13 +169,19 @@ def batbase_process(
     url: str | None = _URL_OPTION,
     anonymous: bool = _ANON_OPTION,
 ) -> None:
-    """Load tests' raw files with cellpy and post check-up readings to BatBase."""
+    """Load tests' raw files with cellpy and post check-up readings to BatBase.
+
+    Big raw files: CELLPY_CONNECTORS_STREAM_MIN_MIB (default 256) streams a single file at or above it;
+    CELLPY_CONNECTORS_ISOLATE_MIN_MIB (default off) builds in a child process; CELLPY_CONNECTORS_RSS_FACTOR
+    (default 12) scales estimated_peak_rss_mib. 'off' disables a threshold.
+    """
     import json
     import os
     from pathlib import Path
 
     from cellpy_connectors.batbase_results import (
         PATH_MAP_ENV_VAR,
+        MemoryPolicy,
         parse_cellpy_targets,
         parse_path_map,
         process_test,
@@ -187,6 +193,11 @@ def batbase_process(
         mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--path-map") from exc
+    try:
+        memory = MemoryPolicy.from_env()
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
     try:
         targets = (
             parse_cellpy_targets(read_targets_text(cellpy_targets), test_ids) if cellpy_targets is not None else {}
@@ -206,6 +217,7 @@ def batbase_process(
                 dry_run=dry_run,
                 cellpy_target=targets.get(test_id),
                 cellpy_root=root,
+                memory=memory,
             )
         except ConnectorError as exc:
             typer.echo(str(exc), err=True)

@@ -10,10 +10,11 @@ For each BatBase test id:
    says where the raw files are and which cellpy loader reads them
    (``effective_instrument_loader``, else ``instrument_loader``).
 2. Map each ``uri`` to a local path (``path_map``; see `parse_path_map`).
-   One raw file is loaded with ``cellpy.get``. Several raw files, and every
-   cell-level create / rebuild / append (``plan_ingest``, #20), go through
-   ``cellpy.readers.streaming`` instead, which writes the ``.cellpy`` file
-   without holding the merged raw data in memory (jepegit/cellpy#1234).
+   One raw file is loaded with ``cellpy.get``. Several raw files, one raw
+   file at or above ``CELLPY_CONNECTORS_STREAM_MIN_MIB`` (`MemoryPolicy`), and
+   every cell-level create / rebuild / append (``plan_ingest``, #20), go
+   through ``cellpy.readers.streaming`` instead, which writes the ``.cellpy``
+   file without holding the merged raw data in memory (jepegit/cellpy#1234).
    Both get the test's cell metadata (cycle mode, mass, area, nominal
    capacity; `cell_metadata`), so CE and C-rates use the right basis.
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
@@ -77,6 +78,10 @@ class ProcessResult:
     raw_inputs: list[dict[str, Any]] = field(default_factory=list)
     cellpy: dict[str, Any] | None = None
     companion_results: list["ProcessResult"] = field(default_factory=list)
+    largest_raw_mib: float | None = None
+    total_raw_mib: float | None = None
+    estimated_peak_rss_mib: float | None = None
+    ingest: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -93,7 +98,95 @@ class ProcessResult:
             "error": self.error,
             "raw_inputs": self.raw_inputs,
             "cellpy": self.cellpy,
+            "largest_raw_mib": self.largest_raw_mib,
+            "total_raw_mib": self.total_raw_mib,
+            "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
+            "ingest": self.ingest,
         }
+
+
+STREAM_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_STREAM_MIN_MIB"
+ISOLATE_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_ISOLATE_MIN_MIB"
+RSS_FACTOR_ENV_VAR = "CELLPY_CONNECTORS_RSS_FACTOR"
+DEFAULT_STREAM_MIN_MIB = 256.0
+#: Peak RSS of one ``pec_csv`` ``cellpy.get`` is ~11.6x the file size (362 MiB -> ~4.2 GiB).
+DEFAULT_RSS_FACTOR = 12.0
+_MIB = 1024 * 1024
+_OFF = ("", "off", "none", "never")
+
+
+def _threshold(text: str | None, default: float | None, name: str) -> float | None:
+    if text is None:
+        return default
+    if text.strip().lower() in _OFF:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(f"{name} must be a number of MiB or 'off', got {text!r}.") from None
+    if value < 0 or math.isnan(value):
+        raise ValueError(f"{name} must be >= 0, got {text!r}.")
+    return value
+
+
+@dataclass(frozen=True)
+class MemoryPolicy:
+    """When ``process_test`` streams or isolates a build, keyed on the largest raw file.
+
+    ``stream_min_mib``: a test whose largest raw file is at least this big goes
+    through ``build_cellpy_file`` even when it is a single file without an
+    ingest mode (``None`` = only multi-file / cell-level ingests stream).
+    ``isolate_min_mib``: at least this big, the streamed build runs in a
+    spawned child process (``None`` = never). The child returns its memory
+    when it exits and an out-of-memory kill fails only that test; it does not
+    lower the peak of loading one big file. ``rss_factor``: peak RSS estimate
+    as a multiple of the largest raw file.
+    """
+
+    stream_min_mib: float | None = DEFAULT_STREAM_MIN_MIB
+    isolate_min_mib: float | None = None
+    rss_factor: float = DEFAULT_RSS_FACTOR
+
+    @classmethod
+    def from_env(cls, environ: dict[str, str] | None = None) -> "MemoryPolicy":
+        """Read the ``CELLPY_CONNECTORS_*`` variables; unset keeps the default, ``off`` disables."""
+        env = os.environ if environ is None else environ
+        factor = _threshold(env.get(RSS_FACTOR_ENV_VAR), DEFAULT_RSS_FACTOR, RSS_FACTOR_ENV_VAR)
+        return cls(
+            stream_min_mib=_threshold(env.get(STREAM_MIN_MIB_ENV_VAR), DEFAULT_STREAM_MIN_MIB, STREAM_MIN_MIB_ENV_VAR),
+            isolate_min_mib=_threshold(env.get(ISOLATE_MIN_MIB_ENV_VAR), None, ISOLATE_MIN_MIB_ENV_VAR),
+            rss_factor=DEFAULT_RSS_FACTOR if factor is None else factor,
+        )
+
+    def streams(self, largest_mib: float) -> bool:
+        return self.stream_min_mib is not None and largest_mib >= self.stream_min_mib
+
+    def isolates(self, largest_mib: float) -> bool:
+        return self.isolate_min_mib is not None and largest_mib >= self.isolate_min_mib
+
+
+def _record_sizes(result: ProcessResult, policy: MemoryPolicy) -> float:
+    sizes = [int(item["size"]) for item in result.raw_inputs]
+    largest = max(sizes, default=0) / _MIB
+    result.largest_raw_mib = round(largest, 1)
+    result.total_raw_mib = round(sum(sizes) / _MIB, 1)
+    result.estimated_peak_rss_mib = round(largest * policy.rss_factor, 1)
+    return largest
+
+
+def _run_in_child(fn: Callable[..., Any], *args, **kwargs) -> Any:
+    """Run ``fn`` in a fresh spawned process; a child killed by the OS raises ``ProcessingError``."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        try:
+            return pool.submit(fn, *args, **kwargs).result()
+        except BrokenProcessPool as exc:
+            raise ProcessingError(
+                "the isolated cellpy build process died without a result (killed, often out of memory)."
+            ) from exc
 
 
 def parse_path_map(text: str | None) -> list[tuple[str, str]]:
@@ -919,16 +1012,18 @@ def plan_ingest(
     return "append", new
 
 
-def _streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path]) -> str | None:
+def _streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path], *, force: bool = False) -> str | None:
     """The cellpy streaming mode for this ingest, or ``None`` for an in-memory ``get``.
 
     Cell-level create / rebuild / append fold distinct tests (``campaign``).
     Several raw files of one test without an ingest mode are one test resumed
-    across files (``continuation``). One raw file is loaded in memory.
+    across files (``continuation``). One raw file is loaded in memory unless
+    ``force`` (a big file, see `MemoryPolicy`); it is then a one-file
+    ``continuation`` build.
     """
     if spec is not None and spec.mode in ("create", "rebuild", "append"):
         return "campaign"
-    if len(paths) > 1:
+    if len(paths) > 1 or force:
         return "continuation"
     return None
 
@@ -972,19 +1067,27 @@ def _stream_ingest(
     build: Callable[..., None],
     append: Callable[..., list[str]],
     get_kwargs: dict[str, Any],
+    run: Callable[..., Any] | None = None,
 ) -> None:
-    """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory."""
+    """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory.
+
+    ``run(fn, *args, **kwargs)`` calls ``build`` / ``append`` (e.g. `_run_in_child`);
+    ``None`` calls them here.
+    """
+    def call(fn, *args, **kwargs):
+        return fn(*args, **kwargs) if run is None else run(fn, *args, **kwargs)
+
     if spec is not None and spec.mode == "append":
         existing = _existing_cellpy(spec, path_map)
         if not paths:
             raise ProcessingError("append mode needs at least one new raw path.")
-        if not append(existing, paths, loader, out, **get_kwargs):
+        if not call(append, existing, paths, loader, out, **get_kwargs):
             # cellpy found every delta file already recorded in ``existing``.
             shutil.copyfile(existing, out)
         return
     if not paths:
         raise ProcessingError(f"{spec.mode if spec else 'load'} needs at least one raw path.")
-    build(paths, loader, out, mode, **get_kwargs)
+    call(build, paths, loader, out, mode, **get_kwargs)
 
 
 def process_test(
@@ -1006,6 +1109,8 @@ def process_test(
         [Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]
     ] = _default_open_built_slices,
     stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
+    memory: MemoryPolicy | None = None,
+    run_isolated: Callable[..., Any] = _run_in_child,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
@@ -1026,12 +1131,21 @@ def process_test(
     The test's cell metadata (`cell_metadata`) goes to ``load`` / ``build`` /
     ``append`` as ``cellpy.get`` keywords. Its ``meta`` part is set on the
     loaded cell, or on the streamed file with ``stamp``.
+
+    ``memory`` (default `MemoryPolicy.from_env`) is checked against the
+    largest raw file: above ``stream_min_mib`` a single file is streamed too;
+    above ``isolate_min_mib`` ``build`` / ``append`` run through
+    ``run_isolated`` (a spawned child process; they must be picklable). The
+    result reports ``largest_raw_mib``, ``total_raw_mib``,
+    ``estimated_peak_rss_mib`` and ``ingest``.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
     result = ProcessResult(test_id=test_id)
     if path_map is None:
         path_map = parse_path_map(os.environ.get(PATH_MAP_ENV_VAR))
+    if memory is None:
+        memory = MemoryPolicy.from_env()
     spec = (
         CellpyTargetSpec(target=cellpy_target)
         if isinstance(cellpy_target, str)
@@ -1071,6 +1185,7 @@ def process_test(
             for uri, path in zip(load_uris, load_paths, strict=True)
             for size, mtime in [_file_stamp(path)]
         ]
+        largest_mib = _record_sizes(result, memory)
         if spec is not None and spec.mode == "skip":
             raise ProcessingError(f"Test {test_id}: ingest mode skip with nothing to write.")
         destination = None
@@ -1079,7 +1194,19 @@ def process_test(
             if cellpy_root is not None:
                 destination = _ensure_inside(destination, cellpy_root)
 
+        isolated = memory.isolates(largest_mib)
+        forced = isolated or memory.streams(largest_mib)
         mode = _streamed_mode(spec, load_paths)
+        if mode is None and forced:
+            mode = _streamed_mode(spec, load_paths, force=True)
+        else:
+            forced = False
+        result.ingest = {
+            "path": "get" if mode is None else "stream",
+            "mode": mode,
+            "forced_stream": forced,
+            "isolated": isolated,
+        }
         if mode is None:
             cell = load(load_paths, loader, **metadata.get_kwargs)
             apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
@@ -1106,6 +1233,7 @@ def process_test(
                     build=build,
                     append=append,
                     get_kwargs=metadata.get_kwargs,
+                    run=run_isolated if isolated else None,
                 )
                 if metadata.meta or metadata.external_id:
                     owner_uris = (

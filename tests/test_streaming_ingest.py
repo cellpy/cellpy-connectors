@@ -21,6 +21,7 @@ from cellpy.utils.readings import checkup_readings  # noqa: E402
 
 from cellpy_connectors.batbase_results import (  # noqa: E402
     CellpyTargetSpec,
+    MemoryPolicy,
     _default_load_cellpy,
     _default_open_built,
     process_test,
@@ -226,3 +227,26 @@ def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_pa
     assert owner_ocv != pytest.approx(last_ocv)
     assert [p["readings"][0]["experiment"] for p in client.posted] == [25195, 25205, 25209]
 
+
+
+@pytest.mark.parametrize(
+    "memory",
+    [MemoryPolicy(stream_min_mib=0), MemoryPolicy(stream_min_mib=None, isolate_min_mib=0)],
+    ids=["forced-stream", "isolated-child"],
+)
+def test_big_single_file_streams_to_the_same_cell_as_get(raws, tmp_path, memory):
+    target = tmp_path / "processed" / "cell.cellpy"
+    result = process_test(
+        Client(raws[0]),
+        25195,
+        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+        cellpy_target=f"smb://processed/{target.name}",
+        memory=memory,
+    )
+
+    assert result.ok, result.error
+    assert result.ingest["path"] == "stream" and result.ingest["mode"] == "continuation"
+    oracle = cellpy.get(str(raws[0]), instrument="pec_csv")
+    _assert_same_tables(target, oracle)
+    assert result.readings == readings_payload(25195, checkup_readings(oracle))
+    assert result.largest_raw_mib == round(raws[0].stat().st_size / 2**20, 1)

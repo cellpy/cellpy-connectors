@@ -15,6 +15,9 @@ For each BatBase test id:
    every cell-level create / rebuild / append (``plan_ingest``, #20), go
    through ``cellpy.readers.streaming`` instead, which writes the ``.cellpy``
    file without holding the merged raw data in memory (jepegit/cellpy#1234).
+   A ``pec_csv`` raw file at or above ``CELLPY_CONNECTORS_CHUNK_MIN_MIB`` is
+   also read in row chunks (``chunk_rows``, jepegit/cellpy#1240), so one big
+   export never sits in memory whole.
    Both get the test's cell metadata (cycle mode, mass, area, nominal
    capacity; `cell_metadata`), so CE and C-rates use the right basis.
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
@@ -37,6 +40,7 @@ multi-file or cell-level processing needs ``cellpy.readers.streaming``.
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import os
@@ -108,9 +112,25 @@ class ProcessResult:
 STREAM_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_STREAM_MIN_MIB"
 ISOLATE_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_ISOLATE_MIN_MIB"
 RSS_FACTOR_ENV_VAR = "CELLPY_CONNECTORS_RSS_FACTOR"
+CHUNK_ROWS_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_ROWS"
+CHUNK_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_MIN_MIB"
+PASSTHROUGH_ENV_VAR = "CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS"
 DEFAULT_STREAM_MIN_MIB = 256.0
 #: Peak RSS of one ``pec_csv`` ``cellpy.get`` is ~11.6x the file size (362 MiB -> ~4.2 GiB).
 DEFAULT_RSS_FACTOR = 12.0
+#: Rows per chunk when cellpy reads one big ``pec_csv`` export in chunks (jepegit/cellpy#1240).
+DEFAULT_CHUNK_ROWS = 200_000
+DEFAULT_CHUNK_MIN_MIB = DEFAULT_STREAM_MIN_MIB
+#: The only loader ``chunk_rows`` and ``passthrough_columns`` apply to; cellpy refuses
+#: ``chunk_rows`` for any other.
+PEC_CSV = "pec_csv"
+#: Chunked peak RSS ≈ base + per 1000 chunk rows + per MiB of file. Fitted (slightly high)
+#: to jepegit/cellpy#1240: a 1.4 GiB export at 200 000 rows peaks at ~1.3 GiB with every
+#: column and ~0.7 GiB core-only (``passthrough_columns=[]``).
+_CHUNKED_RSS_BASE_MIB = 500.0
+_CHUNKED_RSS_MIB_PER_K_ROWS = 4.0
+_CHUNKED_RSS_MIB_PER_K_ROWS_CORE = 1.0
+_CHUNKED_RSS_PER_FILE_MIB = 0.12
 _MIB = 1024 * 1024
 _OFF = ("", "off", "none", "never")
 
@@ -129,9 +149,32 @@ def _threshold(text: str | None, default: float | None, name: str) -> float | No
     return value
 
 
+def _rows(text: str | None, default: int | None, name: str) -> int | None:
+    if text is None:
+        return default
+    if text.strip().lower() in _OFF:
+        return None
+    try:
+        value = int(text.strip().replace("_", ""))
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number of rows or 'off', got {text!r}.") from None
+    if value < 1:
+        raise ValueError(f"{name} must be >= 1, got {text!r}.")
+    return value
+
+
+def _passthrough(text: str | None) -> tuple[str, ...] | None:
+    """``None`` / blank / ``all`` keeps every column, ``none`` keeps only core ones, else a name list."""
+    if text is None or text.strip().lower() in ("", "all"):
+        return None
+    if text.strip().lower() == "none":
+        return ()
+    return tuple(name.strip() for name in text.split(",") if name.strip())
+
+
 @dataclass(frozen=True)
 class MemoryPolicy:
-    """When ``process_test`` streams or isolates a build, keyed on the largest raw file.
+    """When ``process_test`` streams, chunks or isolates a build, keyed on the largest raw file.
 
     ``stream_min_mib``: a test whose largest raw file is at least this big goes
     through ``build_cellpy_file`` even when it is a single file without an
@@ -141,11 +184,23 @@ class MemoryPolicy:
     when it exits and an out-of-memory kill fails only that test; it does not
     lower the peak of loading one big file. ``rss_factor``: peak RSS estimate
     as a multiple of the largest raw file.
+
+    ``chunk_rows`` / ``chunk_min_mib`` (``pec_csv`` only): at or above
+    ``chunk_min_mib`` the streamed build or append reads each raw file
+    ``chunk_rows`` rows at a time (jepegit/cellpy#1240), so peak memory follows
+    ``chunk_rows`` instead of the file; this implies streaming. ``None`` for
+    either = never chunk. ``passthrough_columns`` (``pec_csv`` only): ``None``
+    keeps every column of the export in the raw frame, ``()`` only cellpy's
+    core columns, else core plus these. Steps, summary and check-up readings
+    use only core columns. Keep it the same between a build and its appends.
     """
 
     stream_min_mib: float | None = DEFAULT_STREAM_MIN_MIB
     isolate_min_mib: float | None = None
     rss_factor: float = DEFAULT_RSS_FACTOR
+    chunk_rows: int | None = DEFAULT_CHUNK_ROWS
+    chunk_min_mib: float | None = DEFAULT_CHUNK_MIN_MIB
+    passthrough_columns: tuple[str, ...] | None = None
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> "MemoryPolicy":
@@ -156,6 +211,9 @@ class MemoryPolicy:
             stream_min_mib=_threshold(env.get(STREAM_MIN_MIB_ENV_VAR), DEFAULT_STREAM_MIN_MIB, STREAM_MIN_MIB_ENV_VAR),
             isolate_min_mib=_threshold(env.get(ISOLATE_MIN_MIB_ENV_VAR), None, ISOLATE_MIN_MIB_ENV_VAR),
             rss_factor=DEFAULT_RSS_FACTOR if factor is None else factor,
+            chunk_rows=_rows(env.get(CHUNK_ROWS_ENV_VAR), DEFAULT_CHUNK_ROWS, CHUNK_ROWS_ENV_VAR),
+            chunk_min_mib=_threshold(env.get(CHUNK_MIN_MIB_ENV_VAR), DEFAULT_CHUNK_MIN_MIB, CHUNK_MIN_MIB_ENV_VAR),
+            passthrough_columns=_passthrough(env.get(PASSTHROUGH_ENV_VAR)),
         )
 
     def streams(self, largest_mib: float) -> bool:
@@ -164,14 +222,37 @@ class MemoryPolicy:
     def isolates(self, largest_mib: float) -> bool:
         return self.isolate_min_mib is not None and largest_mib >= self.isolate_min_mib
 
+    def chunks(self, loader: str | None, largest_mib: float) -> int | None:
+        """``chunk_rows`` for this ingest, or ``None`` to read each raw file whole."""
+        if loader != PEC_CSV or self.chunk_rows is None or self.chunk_min_mib is None:
+            return None
+        return self.chunk_rows if largest_mib >= self.chunk_min_mib else None
 
-def _record_sizes(result: ProcessResult, policy: MemoryPolicy) -> float:
+    def loader_kwargs(self, loader: str | None) -> dict[str, Any]:
+        """Extra ``cellpy.get`` keywords for ``loader`` (``passthrough_columns`` for ``pec_csv``)."""
+        if loader != PEC_CSV or self.passthrough_columns is None:
+            return {}
+        return {"passthrough_columns": list(self.passthrough_columns)}
+
+    def peak_mib(self, largest_mib: float, chunk_rows: int | None = None, core_only: bool = False) -> float:
+        whole = largest_mib * self.rss_factor
+        if chunk_rows is None:
+            return whole
+        per_k_rows = _CHUNKED_RSS_MIB_PER_K_ROWS_CORE if core_only else _CHUNKED_RSS_MIB_PER_K_ROWS
+        chunked = _CHUNKED_RSS_BASE_MIB + per_k_rows * chunk_rows / 1000 + _CHUNKED_RSS_PER_FILE_MIB * largest_mib
+        return min(whole, chunked)
+
+
+def _record_sizes(result: ProcessResult, policy: MemoryPolicy, loader: str | None) -> tuple[float, int | None]:
+    """Set the size fields of ``result``; return the largest raw MiB and this ingest's ``chunk_rows``."""
     sizes = [int(item["size"]) for item in result.raw_inputs]
     largest = max(sizes, default=0) / _MIB
+    chunk_rows = policy.chunks(loader, largest) if _streaming_chunks() else None
+    core_only = policy.loader_kwargs(loader).get("passthrough_columns") == []
     result.largest_raw_mib = round(largest, 1)
     result.total_raw_mib = round(sum(sizes) / _MIB, 1)
-    result.estimated_peak_rss_mib = round(largest * policy.rss_factor, 1)
-    return largest
+    result.estimated_peak_rss_mib = round(policy.peak_mib(largest, chunk_rows, core_only), 1)
+    return largest, chunk_rows
 
 
 def _run_in_child(fn: Callable[..., Any], *args, **kwargs) -> Any:
@@ -627,6 +708,15 @@ def _streaming():
     return streaming
 
 
+def _streaming_chunks() -> bool:
+    """True when the installed cellpy's streaming builders take ``chunk_rows`` (jepegit/cellpy#1240)."""
+    try:
+        from cellpy.readers import streaming
+    except ImportError:  # pragma: no cover - depends on the installed cellpy
+        return False
+    return "chunk_rows" in inspect.signature(streaming.build_cellpy_file).parameters
+
+
 def _default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs) -> None:
     _streaming().build_cellpy_file(
         [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader, **get_kwargs
@@ -1018,8 +1108,8 @@ def _streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path], *, force: b
     Cell-level create / rebuild / append fold distinct tests (``campaign``).
     Several raw files of one test without an ingest mode are one test resumed
     across files (``continuation``). One raw file is loaded in memory unless
-    ``force`` (a big file, see `MemoryPolicy`); it is then a one-file
-    ``continuation`` build.
+    ``force`` (a big or chunked file, see `MemoryPolicy`); it is then a
+    one-file ``continuation`` build.
     """
     if spec is not None and spec.mode in ("create", "rebuild", "append"):
         return "campaign"
@@ -1134,10 +1224,13 @@ def process_test(
 
     ``memory`` (default `MemoryPolicy.from_env`) is checked against the
     largest raw file: above ``stream_min_mib`` a single file is streamed too;
-    above ``isolate_min_mib`` ``build`` / ``append`` run through
-    ``run_isolated`` (a spawned child process; they must be picklable). The
-    result reports ``largest_raw_mib``, ``total_raw_mib``,
-    ``estimated_peak_rss_mib`` and ``ingest``.
+    for ``pec_csv`` above ``chunk_min_mib`` it is streamed and ``build`` /
+    ``append`` get ``chunk_rows``; above ``isolate_min_mib`` ``build`` /
+    ``append`` run through ``run_isolated`` (a spawned child process; they
+    must be picklable). Its ``passthrough_columns`` (``pec_csv`` only) go to
+    ``load`` / ``build`` / ``append`` with the metadata. The result reports
+    ``largest_raw_mib``, ``total_raw_mib``, ``estimated_peak_rss_mib`` and
+    ``ingest``.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
 
@@ -1185,7 +1278,7 @@ def process_test(
             for uri, path in zip(load_uris, load_paths, strict=True)
             for size, mtime in [_file_stamp(path)]
         ]
-        largest_mib = _record_sizes(result, memory)
+        largest_mib, chunk_rows = _record_sizes(result, memory, loader)
         if spec is not None and spec.mode == "skip":
             raise ProcessingError(f"Test {test_id}: ingest mode skip with nothing to write.")
         destination = None
@@ -1195,20 +1288,23 @@ def process_test(
                 destination = _ensure_inside(destination, cellpy_root)
 
         isolated = memory.isolates(largest_mib)
-        forced = isolated or memory.streams(largest_mib)
+        forced = isolated or memory.streams(largest_mib) or chunk_rows is not None
         mode = _streamed_mode(spec, load_paths)
         if mode is None and forced:
             mode = _streamed_mode(spec, load_paths, force=True)
         else:
             forced = False
+        get_kwargs = {**metadata.get_kwargs, **memory.loader_kwargs(loader)}
         result.ingest = {
             "path": "get" if mode is None else "stream",
             "mode": mode,
             "forced_stream": forced,
             "isolated": isolated,
+            "chunk_rows": chunk_rows,
+            "passthrough_columns": get_kwargs.get("passthrough_columns"),
         }
         if mode is None:
-            cell = load(load_paths, loader, **metadata.get_kwargs)
+            cell = load(load_paths, loader, **get_kwargs)
             apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
             result.readings = readings_payload(test_id, extract(cell))
             if destination is not None:
@@ -1232,7 +1328,7 @@ def process_test(
                     path_map=path_map,
                     build=build,
                     append=append,
-                    get_kwargs=metadata.get_kwargs,
+                    get_kwargs=get_kwargs if chunk_rows is None else {**get_kwargs, "chunk_rows": chunk_rows},
                     run=run_isolated if isolated else None,
                 )
                 if metadata.meta or metadata.external_id:

@@ -231,8 +231,13 @@ def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_pa
 
 @pytest.mark.parametrize(
     "memory",
-    [MemoryPolicy(stream_min_mib=0), MemoryPolicy(stream_min_mib=None, isolate_min_mib=0)],
-    ids=["forced-stream", "isolated-child"],
+    [
+        MemoryPolicy(stream_min_mib=0),
+        MemoryPolicy(stream_min_mib=None, isolate_min_mib=0),
+        MemoryPolicy(stream_min_mib=None, chunk_rows=100, chunk_min_mib=0),
+        MemoryPolicy(stream_min_mib=None, isolate_min_mib=0, chunk_rows=100, chunk_min_mib=0),
+    ],
+    ids=["forced-stream", "isolated-child", "chunked", "chunked-isolated-child"],
 )
 def test_big_single_file_streams_to_the_same_cell_as_get(raws, tmp_path, memory):
     target = tmp_path / "processed" / "cell.cellpy"
@@ -246,7 +251,48 @@ def test_big_single_file_streams_to_the_same_cell_as_get(raws, tmp_path, memory)
 
     assert result.ok, result.error
     assert result.ingest["path"] == "stream" and result.ingest["mode"] == "continuation"
+    assert result.ingest["chunk_rows"] == (memory.chunk_rows if memory.chunk_min_mib == 0 else None)
     oracle = cellpy.get(str(raws[0]), instrument="pec_csv")
     _assert_same_tables(target, oracle)
     assert result.readings == readings_payload(25195, checkup_readings(oracle))
     assert result.largest_raw_mib == round(raws[0].stat().st_size / 2**20, 1)
+
+
+# 100 rows splits Test25205 (535 lines) and Test25209 (327 lines) into several chunks.
+CHUNKED = MemoryPolicy(chunk_rows=100, chunk_min_mib=0)
+
+
+def test_chunked_create_then_append_matches_an_in_memory_campaign(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    first, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws[:2])}, memory=CHUNKED)
+    assert first.ok, first.error
+    assert first.ingest["chunk_rows"] == 100
+
+    second, _ = _process(
+        raws,
+        target,
+        {"mode": "append", "existing": f"smb://processed/{target.name}", "delta_uris": _uris(raws[2:])},
+        memory=CHUNKED,
+    )
+
+    assert second.ok, second.error
+    assert second.ingest["chunk_rows"] == 100
+    oracle = _in_memory_campaign(raws)
+    _assert_same_tables(target, oracle)
+    assert second.readings == readings_payload(25195, checkup_readings(oracle))
+    assert sorted(path.name for path in target.parent.iterdir()) == ["cell.cellpy"]
+
+
+def test_core_only_raw_keeps_steps_summary_and_readings(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    memory = MemoryPolicy(chunk_rows=100, chunk_min_mib=0, passthrough_columns=())
+    result, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws)}, memory=memory)
+
+    assert result.ok, result.error
+    assert result.ingest["passthrough_columns"] == []
+    oracle = _in_memory_campaign(raws)
+    _assert_same_tables(target, oracle)
+    assert result.readings == readings_payload(25195, checkup_readings(oracle))
+    built_columns = set(cellpy.get(str(target)).data.raw.columns)
+    assert built_columns < set(oracle.data.raw.columns)
+    assert "temp_degc" in oracle.data.raw.columns and "temp_degc" not in built_columns

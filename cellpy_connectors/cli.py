@@ -173,7 +173,10 @@ def batbase_process(
 
     Big raw files: CELLPY_CONNECTORS_STREAM_MIN_MIB (default 256) streams a single file at or above it;
     CELLPY_CONNECTORS_ISOLATE_MIN_MIB (default off) builds in a child process; CELLPY_CONNECTORS_RSS_FACTOR
-    (default 12) scales estimated_peak_rss_mib. 'off' disables a threshold.
+    (default 12) scales estimated_peak_rss_mib. 'off' disables a threshold. pec_csv only:
+    CELLPY_CONNECTORS_CHUNK_MIN_MIB (default 256) reads a file at or above it CELLPY_CONNECTORS_CHUNK_ROWS
+    (default 200000) rows at a time; CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS (default all; 'none' = core
+    columns only, or a comma list) picks the extra raw columns kept.
     """
     import json
     import os

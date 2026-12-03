@@ -379,7 +379,12 @@ def test_without_targets_json_adds_cellpy_null_and_raw_inputs(tmp_path):
         "error",
         "raw_inputs",
         "cellpy",
+        "largest_raw_mib",
+        "total_raw_mib",
+        "estimated_peak_rss_mib",
+        "ingest",
     }
+    assert payload["ingest"] == {"path": "get", "mode": None, "forced_stream": False, "isolated": False}
 
 
 def test_cli_targets_from_stdin_and_effective_loader(monkeypatch, tmp_path):

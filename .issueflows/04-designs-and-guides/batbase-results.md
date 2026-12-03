@@ -69,6 +69,17 @@ inverted CE (100.25 % instead of 99.75 %) and C-rates around 1e7.
 | Where | In-memory: `load(paths, loader, **get_kwargs)`, then `apply_cell_meta`. Streamed: `build` / `append` forward the keywords to each `cellpy.get`; `meta` is stamped on the built file by rewriting only its `meta.json` (`stamp_meta_document`: keys the document already has, in `cell`, each test's `cell`, and each test record); the parquet members are copied byte for byte. Identity keys (`uuid`, `source_uuid`, `cell_name`, `channel`, `tester_id`) are limited to the owner's compact `test_id`s when `readings_tests` is present, so siblings keep distinct identities. Shared keys (`cell_type`, …) still land on every test. `cellpy.get` has no `cell_name` keyword, so it cannot go through the build. Not reopen-and-save: a v9 load does not restore `cellpy_units`, so saving the reopened cell wrote the configured defaults (e.g. `nominal_capacity` `mAh/g` over `Ah`) and the scratch path as `loaded_from` |
 | Append to an old file | Campaign merge keeps the existing file's steps and summary; a file built before #25 keeps its wrong CE until it is rebuilt |
 
+## Big raw files: stream, isolate, estimate
+
+Peak RSS of one `cellpy.get` is ~11–12× the raw file (`pec_csv`, 362 MiB → ~4.2 GiB). Streaming already bounds a cell to its largest file; lowering that peak is cellpy's job (`pec_csv` footprint, chunked ingest). Connectors only route and report.
+
+| Topic | Decision |
+| --- | --- |
+| Knobs | `MemoryPolicy`, from env in the CLI (bad value → exit 2 before any load): `CELLPY_CONNECTORS_STREAM_MIN_MIB` (default 256), `CELLPY_CONNECTORS_ISOLATE_MIN_MIB` (default off), `CELLPY_CONNECTORS_RSS_FACTOR` (default 12). `off` disables a threshold. All keyed on the largest file in `raw_inputs` |
+| Force stream | A single raw file at or above the stream threshold goes through `build_cellpy_file(mode="continuation")` (one file = same frames as `get`) and is reopened with `load_raw=False` + last raw row for readings. Same peak today; it is the path cellpy's chunked single-file ingest will plug into |
+| Isolate | At or above the isolate threshold the streamed `build` / `append` runs in one spawned child process (`_run_in_child`, `ProcessPoolExecutor`). An OOM-killed child fails that test only (`BrokenProcessPool` → `ProcessingError`) and the batch goes on; the parent stays small across tests. Not per file: cellpy has no per-file load hook, and chaining `append` per file recopies the stored raw. Isolation implies streaming |
+| JSON | `largest_raw_mib`, `total_raw_mib`, `estimated_peak_rss_mib` (= factor × largest), `ingest` `{path: get|stream, mode, forced_stream, isolated}`. Set once raw stamps are known, also on failures after that. BatBase's own MiB preflight stays the gate |
+
 ## `read --files` for the BatBase worker (#18)
 
 BatBase stage 6 writes `{test_id: local path}` (or an object with `path` +

@@ -145,6 +145,24 @@ def batbase_get(
     typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
 
 
+def _reading_options_from_cli(
+    cycle_policy: str | None,
+    rate_tolerance: float | None,
+    balance_tolerance: float | None,
+):
+    """Merge CLI reading knobs over env defaults (CLI wins when set)."""
+    from cellpy_connectors.reading_names import ReadingOptions
+
+    env = ReadingOptions.from_env()
+    return ReadingOptions(
+        cycle_policy=cycle_policy if cycle_policy is not None else env.cycle_policy,
+        rate_tolerance=rate_tolerance if rate_tolerance is not None else env.rate_tolerance,
+        balance_tolerance=(
+            balance_tolerance if balance_tolerance is not None else env.balance_tolerance
+        ),
+    )
+
+
 @batbase_app.command("process")
 def batbase_process(
     test_ids: list[int] = typer.Argument(..., help="BatBase test ids (the `id` of /api/test-experiment/)."),
@@ -155,6 +173,29 @@ def batbase_process(
         help="URI prefix to local folder, e.g. 'smb://share/raw=/data/raw'. Default: $CELLPY_BATBASE_PATH_MAP.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Load and extract, do not post or write."),
+    reading_names: str | None = typer.Option(
+        None,
+        "--reading-names",
+        help=(
+            "BatBase JSON file {test_id: [rules]}, inline JSON object, or comma-separated "
+            "rated names (capacity_3c4,capacity_c4). Uses cellpy rates= / cycle pick."
+        ),
+    ),
+    cycle_policy: str | None = typer.Option(
+        None,
+        "--cycle-policy",
+        help="checkup_readings cycle_policy (complete|balanced). Default: $CELLPY_CONNECTORS_CYCLE_POLICY or cellpy default.",
+    ),
+    rate_tolerance: float | None = typer.Option(
+        None,
+        "--rate-tolerance",
+        help="Absolute C-rate slack for rate matching. Default: $CELLPY_CONNECTORS_RATE_TOLERANCE or cellpy default.",
+    ),
+    balance_tolerance: float | None = typer.Option(
+        None,
+        "--balance-tolerance",
+        help="For cycle_policy=balanced. Default: $CELLPY_CONNECTORS_BALANCE_TOLERANCE or cellpy default.",
+    ),
     cellpy_targets: str | None = typer.Option(
         None,
         "--cellpy-targets",
@@ -177,6 +218,9 @@ def batbase_process(
     CELLPY_CONNECTORS_CHUNK_MIN_MIB (default 256) reads a file at or above it CELLPY_CONNECTORS_CHUNK_ROWS
     (default 200000) rows at a time; CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS (default all; 'none' = core
     columns only, or a comma list) picks the extra raw columns kept.
+
+    Reading knobs: --reading-names / CELLPY_CONNECTORS_CYCLE_POLICY /
+    CELLPY_CONNECTORS_RATE_TOLERANCE / CELLPY_CONNECTORS_BALANCE_TOLERANCE.
     """
     import json
     import os
@@ -191,6 +235,7 @@ def batbase_process(
         read_targets_text,
     )
     from cellpy_connectors.errors import ConnectorError
+    from cellpy_connectors.reading_names import ReadingNamesError, load_reading_names_arg
 
     try:
         mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
@@ -198,9 +243,16 @@ def batbase_process(
         raise typer.BadParameter(str(exc), param_hint="--path-map") from exc
     try:
         memory = MemoryPolicy.from_env()
+        options = _reading_options_from_cli(cycle_policy, rate_tolerance, balance_tolerance)
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
+    names_arg = None
+    if reading_names is not None:
+        try:
+            names_arg = load_reading_names_arg(reading_names)
+        except ReadingNamesError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--reading-names") from exc
     try:
         targets = (
             parse_cellpy_targets(read_targets_text(cellpy_targets), test_ids) if cellpy_targets is not None else {}
@@ -221,6 +273,8 @@ def batbase_process(
                 cellpy_target=targets.get(test_id),
                 cellpy_root=root,
                 memory=memory,
+                reading_names=names_arg,
+                reading_options=options,
             )
         except ConnectorError as exc:
             typer.echo(str(exc), err=True)
@@ -240,6 +294,109 @@ def batbase_process(
                 typer.echo(f"test {item.test_id}: {item.error}", err=True)
     if failed:
         raise typer.Exit(code=1)
+
+
+@batbase_app.command("extract")
+def batbase_extract(
+    file: str = typer.Option(..., "--file", help="Local `.cellpy` or raw path/URI to extract readings from."),
+    instrument: str | None = typer.Option(
+        None,
+        "--instrument",
+        help="cellpy loader for a raw file (e.g. pec_csv). Ignored for `.cellpy`.",
+    ),
+    reading_names: str | None = typer.Option(
+        None,
+        "--reading-names",
+        help="JSON file/object of rules, or comma-separated rated names (capacity_3c4,capacity_c4).",
+    ),
+    cycle_policy: str | None = typer.Option(None, "--cycle-policy", help="complete|balanced."),
+    rate_tolerance: float | None = typer.Option(None, "--rate-tolerance", help="Absolute C-rate slack."),
+    balance_tolerance: float | None = typer.Option(None, "--balance-tolerance", help="For balanced policy."),
+    path_map: str | None = typer.Option(
+        None,
+        "--path-map",
+        help="URI prefix to local folder. Default: $CELLPY_BATBASE_PATH_MAP.",
+    ),
+    as_json: bool = typer.Option(True, "--json/--no-json", help="Print readings as JSON (default)."),
+) -> None:
+    """Extract check-up readings from one file without posting to BatBase.
+
+    Opens a v9 ``.cellpy`` with ``load_raw=False`` plus the last raw row (same
+    bounded-memory path as process). Posts nothing. For explorer dry-runs and tests.
+    """
+    import json
+    import os
+
+    from cellpy_connectors.batbase_results import (
+        PATH_MAP_ENV_VAR,
+        ProcessingError,
+        _default_open_built,
+        local_path,
+        parse_path_map,
+    )
+    from cellpy_connectors.reading_names import (
+        ReadingNamesError,
+        extract_checkup_readings,
+        load_reading_names_arg,
+    )
+
+    try:
+        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
+        path = local_path(file, mapping)
+        options = _reading_options_from_cli(cycle_policy, rate_tolerance, balance_tolerance)
+        names_arg = load_reading_names_arg(reading_names) if reading_names is not None else None
+    except (ValueError, ReadingNamesError, ProcessingError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if not path.exists():
+        typer.echo(f"file not found: {path}", err=True)
+        raise typer.Exit(code=2)
+
+    rules, names = (None, None)
+    if isinstance(names_arg, list):
+        names = names_arg
+    elif isinstance(names_arg, dict):
+        # File-only extract: use the first test's rules, or a single-key map.
+        if len(names_arg) == 1:
+            rules = next(iter(names_arg.values()))
+        else:
+            # Prefer rules keyed 0 if present; else require a one-test map.
+            rules = names_arg.get(0)
+            if rules is None:
+                typer.echo(
+                    "reading-names JSON has several test ids; pass a one-test map or a name list",
+                    err=True,
+                )
+                raise typer.Exit(code=2)
+
+    try:
+        if path.suffix.lower() == ".cellpy" or path.name.endswith(".cellpy"):
+            cell = _default_open_built(path)
+        else:
+            import cellpy
+
+            if not instrument:
+                typer.echo("--instrument is required for raw files", err=True)
+                raise typer.Exit(code=2)
+            cell = cellpy.get(str(path), instrument=instrument)
+        readings = extract_checkup_readings(cell, rules=rules, names=names, options=options)
+    except ReadingNamesError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    except Exception as exc:  # noqa: BLE001 - CLI surface
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    payload = [
+        {"name": r.name, "value": r.value, "unit": r.unit, "cycle": getattr(r, "cycle", None), "note": getattr(r, "note", "")}
+        for r in readings
+    ]
+    if as_json:
+        typer.echo(json.dumps({"ok": True, "path": str(path), "readings": payload}, ensure_ascii=False))
+    else:
+        for item in payload:
+            cycle = f" cycle {item['cycle']}" if item.get("cycle") is not None else ""
+            typer.echo(f"{item['name']}={item['value']:.6g} {item['unit']}{cycle}")
 
 
 @batbase_app.command("read")

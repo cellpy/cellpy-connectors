@@ -17,7 +17,9 @@ those values. The metadata adapter already reads the file pointers
 | Topic | Decision |
 | --- | --- |
 | Module | `cellpy_connectors/batbase_results.py`; CLI `cellpy connectors batbase process <ids>` |
-| What to post | `cellpy.utils.readings.checkup_readings(c)` (in cellpy, explicit units). This package does not pick summary columns itself |
+| What to post | `cellpy.utils.readings.checkup_readings(c)` (in cellpy, explicit units). This package does not pick summary columns itself. Optional `--reading-names` / `reading_names=` pass BatBase rules or rated names into `rates=` / `cycle=` via `cellpy_connectors.reading_names`; token grammar is cellpy's `rate_token`, not a copy here |
+| Reading knobs | `--cycle-policy` / `--rate-tolerance` / `--balance-tolerance` and env `CELLPY_CONNECTORS_CYCLE_POLICY` / `_RATE_TOLERANCE` / `_BALANCE_TOLERANCE`. Unset = cellpy defaults (backward compatible). Rated names need cellpy with #1249; clear `ReadingNamesError` / `ProcessingError` when missing |
+| Extract without post | `--dry-run` on `process` (still GETs the experiment). `batbase extract --file …` opens one `.cellpy`/raw, returns readings JSON, posts nothing (explorer / tests) |
 | Where files are | `api/test-experiment/<id>/` `files[]`: `kind=raw`, sorted by `order`, one shared `instrument_loader` (mixed loaders = error) |
 | URI → path | `CELLPY_BATBASE_PATH_MAP` / `--path-map`: `prefix=/local;…`, longest prefix first; `file://` and plain paths work without a map; other schemes without a map = error that names the variable |
 | Post | `POST api/test-observation/bulk/` with `source` (default `cellpy-checkup`); BatBase upserts on (test, name, source) |

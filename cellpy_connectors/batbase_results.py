@@ -21,12 +21,15 @@ For each BatBase test id:
    Both get the test's cell metadata (cycle mode, mass, area, nominal
    capacity; `cell_metadata`), so CE and C-rates use the right basis.
 3. Pick the readings with ``cellpy.utils.readings.checkup_readings``
-   (capacity Ah, dc_resistance mOhm, ocv V).
+   (capacity Ah, dc_resistance mOhm, ocv V). Optional ``reading_names`` /
+   ``ReadingOptions`` pass BatBase rated names into ``rates=`` / cycle pick
+   (``cellpy_connectors.reading_names``).
 4. When a ``.cellpy`` target is set, write that file atomically (callers
    register it).
 5. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
    BatBase keeps one reading per (test, name, source), so processing again
-   updates. A failed write skips the post.
+   updates. A failed write skips the post. ``dry_run`` skips the post (and
+   the write); ``batbase extract`` returns readings JSON without an API post.
 
 ``read`` prints summary, steps, or metadata from an existing ``.cellpy`` file.
 ``--file`` and test ids print column-oriented JSON. ``--files`` is the shape
@@ -1029,13 +1032,31 @@ def _default_open_built_slices(
 
 
 def _default_extract(cell):
+    """Default extract: ``checkup_readings`` with no reading-name rules."""
+    from cellpy_connectors.reading_names import ReadingNamesError, extract_checkup_readings
+
     try:
-        from cellpy.utils.readings import checkup_readings
-    except ImportError as exc:  # pragma: no cover - depends on the installed cellpy
-        raise ProcessingError(
-            "This cellpy has no cellpy.utils.readings; install a cellpy that includes it."
-        ) from exc
-    return checkup_readings(cell)
+        return extract_checkup_readings(cell)
+    except ReadingNamesError as exc:
+        raise ProcessingError(str(exc)) from exc
+
+
+def _bound_extract(
+    *,
+    rules: list[dict[str, Any]] | None,
+    names: list[str] | None,
+    options: Any,
+) -> Callable[[Any], Any]:
+    """Build the extract callable for one test's reading-name rules / options."""
+    from cellpy_connectors.reading_names import ReadingNamesError, extract_checkup_readings
+
+    def extract(cell):
+        try:
+            return extract_checkup_readings(cell, rules=rules, names=names, options=options)
+        except ReadingNamesError as exc:
+            raise ProcessingError(str(exc)) from exc
+
+    return extract
 
 
 # -- cell-level create / append / rebuild (#20) ---------------------------
@@ -1190,7 +1211,7 @@ def process_test(
     cellpy_target: str | CellpyTargetSpec | None = None,
     cellpy_root: Path | None = None,
     load: Callable[..., Any] = _default_load,
-    extract: Callable[[Any], Any] = _default_extract,
+    extract: Callable[[Any], Any] | None = None,
     save: Callable[[Any, Path], None] = _default_save,
     build: Callable[..., None] = _default_build,
     append: Callable[..., list[str]] = _default_append,
@@ -1201,6 +1222,8 @@ def process_test(
     stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
     memory: MemoryPolicy | None = None,
     run_isolated: Callable[..., Any] = _run_in_child,
+    reading_names: dict[int, list[dict[str, Any]]] | list[str] | None = None,
+    reading_options: Any | None = None,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
@@ -1231,14 +1254,26 @@ def process_test(
     ``load`` / ``build`` / ``append`` with the metadata. The result reports
     ``largest_raw_mib``, ``total_raw_mib``, ``estimated_peak_rss_mib`` and
     ``ingest``.
+
+    ``reading_names`` is BatBase's ``{test_id: [rules]}`` map, or a list of
+    rated names such as ``["capacity_3c4", "capacity_c4"]``. ``reading_options``
+    (default `ReadingOptions.from_env`) passes ``cycle_policy`` /
+    ``rate_tolerance`` / ``balance_tolerance`` into ``checkup_readings``.
+    A custom ``extract`` callable wins over both.
     """
     from cellpy_connectors.batbase import BatBaseAuthError
+    from cellpy_connectors.reading_names import ReadingOptions, rules_for_test
 
     result = ProcessResult(test_id=test_id)
     if path_map is None:
         path_map = parse_path_map(os.environ.get(PATH_MAP_ENV_VAR))
     if memory is None:
         memory = MemoryPolicy.from_env()
+    if reading_options is None:
+        reading_options = ReadingOptions.from_env()
+    if extract is None:
+        rules, names = rules_for_test(reading_names, test_id)
+        extract = _bound_extract(rules=rules, names=names, options=reading_options)
     spec = (
         CellpyTargetSpec(target=cellpy_target)
         if isinstance(cellpy_target, str)

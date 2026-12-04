@@ -29,9 +29,11 @@ uv pip install -e ../cellpy-connectors
 ```
 
 Do not commit a `[tool.uv.sources]` path override. The `dev` group pins
-cellpy to a git commit (currently the jepegit/cellpy#1234 merge, which adds
-`cellpy.readers.streaming`), so `uv sync` runs the integration tests against a
-known cellpy; bump that `rev` on purpose.
+cellpy to a git commit (currently the jepegit/cellpy#1249 merge, which adds
+rated ``checkup_readings(rates=…)`` and ``cellpy.utils.rate_token``), so
+`uv sync` runs the integration tests against a known cellpy; bump that `rev`
+on purpose. Rated reading names need that cellpy (or newer); older installs
+get a clear error when ``--reading-names`` asks for rates.
 
 ## Ping
 
@@ -152,6 +154,8 @@ export CELLPY_BATBASE_PATH_MAP="smb://lab-share/pec=/data/raw/pec"   # stored UR
 uv run cellpy connectors batbase process 321 322 323 --dry-run       # load and show, post nothing
 uv run cellpy connectors batbase process 321 322 323                 # needs the write scope
 uv run cellpy connectors batbase process 321 --json                  # one JSON object per test
+uv run cellpy connectors batbase process 321 --reading-names names.json --dry-run --json
+uv run cellpy connectors batbase extract --file cell.cellpy --reading-names capacity_3c4,capacity_c4 --json
 ```
 
 For each test id it reads `api/test-experiment/<id>/`, takes the raw files
@@ -169,6 +173,17 @@ and its nominal capacity. The test's `label` becomes `cell_name`.
 Posting again updates the same readings. A test
 with no raw file, no loader or a missing file is reported and the others go
 on; the exit code is 1 if any test failed.
+
+`--reading-names` takes BatBase's JSON file `{test_id: [rules]}` (what the
+worker writes when `CELLPY_READING_NAMES=1`), an inline JSON object, or a
+comma-separated list of rated names (`capacity_3c4,capacity_c4,capacity_c20`).
+Rate rules call cellpy's `checkup_readings(rates=…)` (token grammar from
+`cellpy.utils.rate_token`, not a second copy here). Cycle/step rules pick an
+explicit cycle and rename. Optional `--cycle-policy`, `--rate-tolerance`, and
+`--balance-tolerance` (also `CELLPY_CONNECTORS_CYCLE_POLICY` /
+`CELLPY_CONNECTORS_RATE_TOLERANCE` / `CELLPY_CONNECTORS_BALANCE_TOLERANCE`)
+pass through; defaults leave cellpy's behaviour unchanged. `extract` returns
+the same readings as JSON without posting or needing a BatBase token.
 
 `--cellpy-targets` writes each loaded cell to a path BatBase chooses. The
 file is a JSON object of test id to path (`-` reads it from stdin). A path

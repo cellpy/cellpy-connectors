@@ -6,30 +6,42 @@ build-backend = "hatchling.build"
 name = "cellpy-connectors"
 version = "0.1.0"
 description = "Pluggable connectors for cellpy."
-readme = "README.md"
+readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
     { name = "Jan Petter Maehlen", email = "jepe@ife.no" },
 ]
-keywords = ["cellpy", "battery", "connectors"]
+keywords = ["cellpy", "battery", "connectors", "batbase"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
 ]
 dependencies = [
     "keyring>=25.7.0",
     "pydantic>=2.13.5",
     "requests>=2.34.2",
-    "typer",
+    "typer>=0.12",
 ]
+
+[project.optional-dependencies]
+# Placeholder floor for the next cellpy release that includes
+# jepegit/cellpy#1245 / #1246 / #1249 (rate tokens + rated checkup_readings).
+# Unverified until that version exists on PyPI — install without the extra
+# still works; rated --reading-names needs that cellpy (or the git pin below).
+cellpy = ["cellpy>=2.1.7"]
 
 [project.urls]
 Homepage = "https://github.com/cellpy/cellpy-connectors"
 Repository = "https://github.com/cellpy/cellpy-connectors"
 Issues = "https://github.com/cellpy/cellpy-connectors/issues"
+Changelog = "https://github.com/cellpy/cellpy-connectors/blob/main/HISTORY.md"
 
 [project.entry-points."cellpy.cli_plugins"]
 connectors = "cellpy_connectors.cli:app"
@@ -46,10 +58,23 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["cellpy_connectors"]
 
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "cellpy_connectors",
+    "tests",
+    "LICENSE",
+    "README.md",
+    "HISTORY.md",
+    "pyproject.toml",
+]
+
 [tool.pytest.ini_options]
 minversion = "6.0"
 testpaths = ["tests"]
 addopts = "-v"
 
+# Dev-only: uv resolves the bare "cellpy" in [dependency-groups] from this
+# git rev. Does not enter wheel/sdist METADATA. Bump on purpose when testing
+# against a newer unreleased cellpy; remove once PyPI cellpy>=2.1.7 exists.
 [tool.uv.sources]
 cellpy = { git = "https://github.com/jepegit/cellpy", rev = "4c338949333d14ca0737dc745ae115fe090ab583" }

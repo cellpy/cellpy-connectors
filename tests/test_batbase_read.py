@@ -385,9 +385,11 @@ def test_cli_read_auth_error_stops_the_run(monkeypatch):
     ],
 )
 def test_cli_read_usage_errors_exit_2(args, message):
+    from tests._text import plain
+
     outcome = CliRunner().invoke(cli.app, args)
     assert outcome.exit_code == 2, outcome.output
-    assert message in outcome.output
+    assert message in plain(outcome.output)
 
 
 def _rows(path: Path, cell, **kwargs):
@@ -636,12 +638,16 @@ def test_cli_files_usage_errors_exit_2_before_load(tmp_path, monkeypatch, extra,
     args = ["batbase", "read", "--what", "summary", "--files", str(spec), *extra]
     if "--what" in extra:
         args = ["batbase", "read", "--files", str(spec), *extra]
+    from tests._text import plain
+
     outcome = CliRunner().invoke(cli.app, args)
     assert outcome.exit_code == 2, outcome.output
-    assert message in outcome.output
+    assert message in plain(outcome.output)
 
 
 def test_cli_files_combined_with_file_or_test_id_exits_2():
+    from tests._text import plain
+
     both_file = CliRunner().invoke(
         cli.app,
         ["batbase", "read", "--file", "a.cellpy", "--files", "f.json", "--what", "summary"],
@@ -650,8 +656,8 @@ def test_cli_files_combined_with_file_or_test_id_exits_2():
         cli.app,
         ["batbase", "read", "7", "--files", "f.json", "--what", "summary"],
     )
-    assert both_file.exit_code == 2 and "only one of" in both_file.output
-    assert both_ids.exit_code == 2 and "only one of" in both_ids.output
+    assert both_file.exit_code == 2 and "only one of" in plain(both_file.output)
+    assert both_ids.exit_code == 2 and "only one of" in plain(both_ids.output)
 
 
 def test_read_integration_against_pec_multiple_tests(tmp_path):

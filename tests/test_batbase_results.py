@@ -448,16 +448,20 @@ def test_cli_target_usage_errors_exit_2_before_load(monkeypatch, tmp_path, paylo
     monkeypatch.setattr(cli, "_client", lambda *a, **k: called.append("client") or FakeClient({}))
     target_file = tmp_path / "targets.json"
     target_file.write_text(payload)
+    from tests._text import plain
+
     outcome = CliRunner().invoke(
         cli.app,
         ["batbase", "process", "7", "9", "--cellpy-targets", str(target_file), "--path-map", ""],
     )
     assert outcome.exit_code == 2
-    assert message in outcome.output
+    assert message in plain(outcome.output)
     assert called == []
 
 
 def test_cli_unreadable_targets_exit_2(monkeypatch, tmp_path):
+    from tests._text import plain
+
     called = []
     monkeypatch.setattr(cli, "_client", lambda *a, **k: called.append("client"))
     missing = tmp_path / "missing.json"
@@ -466,7 +470,7 @@ def test_cli_unreadable_targets_exit_2(monkeypatch, tmp_path):
         ["batbase", "process", "7", "--cellpy-targets", str(missing)],
     )
     assert outcome.exit_code == 2
-    assert "unreadable" in outcome.output
+    assert "unreadable" in plain(outcome.output)
     assert called == []
 
 

@@ -1,0 +1,79 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - run: uv python install 3.13
+
+      - run: uv sync --all-groups
+
+      - run: uv run pytest
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Build package
+        run: uv build
+
+      - name: Twine check
+        run: uvx twine check dist/*
+
+      - name: Install wheel in a clean venv and load entry points
+        run: |
+          uv venv /tmp/cc-verify
+          uv pip install --python /tmp/cc-verify/bin/python dist/*.whl
+          /tmp/cc-verify/bin/python - <<'PY'
+          import cellpy_connectors as m
+          from importlib.metadata import entry_points
+
+          assert m.__version__ == "0.1.0", m.__version__
+          cli = list(entry_points(group="cellpy.cli_plugins"))
+          meta = list(entry_points(group="cellpy.metadata_sources"))
+          assert any(e.name == "connectors" for e in cli), cli
+          assert any(e.name == "batbase" for e in meta), meta
+          print("ok", m.__version__, [e.name for e in cli], [e.name for e in meta])
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

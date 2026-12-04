@@ -1,23 +1,50 @@
-# <img src="cellpy-icon-bw.svg" height="40" alt="cellpy-icon"> cellpy-connectors
+# cellpy-connectors
 
 Pluggable connectors for [cellpy](https://github.com/jepegit/cellpy).
 
-This repo mounts a Typer group on the cellpy CLI (`cellpy connectors`).
-It includes a no-I/O `ping` command, a shared base connectors subclass
-(credential resolution: argument, then environment, then OS keyring;
-`ApiClientBase`; `cellpy connectors configure <name>`), and the first real
-connector: **BatBase** (`BatBaseClient` + `cellpy connectors batbase …`) and
-its cellpy `MetadataSource` adapter (`BatBaseMetadataSource`, entry point
+This package mounts a Typer group on the cellpy CLI (`cellpy connectors`).
+It includes a no-I/O `ping` command, shared credential helpers
+(argument → environment → OS keyring; `ApiClientBase`;
+`cellpy connectors configure <name>`), and the first real connector:
+**BatBase** (`BatBaseClient` + `cellpy connectors batbase …`) with a cellpy
+`MetadataSource` adapter (`BatBaseMetadataSource`, entry point
 `cellpy.metadata_sources`).
 
-## Install next to cellpy
+Requires **Python 3.13+**. There is no standalone `cellpy-connectors`
+console script — install next to cellpy and use `cellpy connectors …`.
 
-From a checkout next to `cellpy`:
+## Install
+
+From PyPI (once published):
+
+```bash
+pip install cellpy-connectors
+# or with uv:
+uv add cellpy-connectors
+```
+
+Install cellpy as well for CLI plugins, metadata sources, and processing.
+The optional extra declares a floor for rated reading names (see below):
+
+```bash
+pip install "cellpy-connectors[cellpy]"
+# equivalent:
+pip install cellpy-connectors "cellpy>=2.1.7"
+```
+
+> **Note:** `cellpy>=2.1.7` is a **placeholder** for the next cellpy release
+> that includes [jepegit/cellpy#1249](https://github.com/jepegit/cellpy/pull/1249)
+> (`checkup_readings(rates=…)` / `cellpy.utils.rate_token`). Until that
+> version is on PyPI, installing the `[cellpy]` extra may fail to resolve;
+> install `cellpy-connectors` alone (or pin a git cellpy) and the package
+> still works. Rated `--reading-names` needs that cellpy (or newer).
+
+### Development checkout
 
 ```bash
 cd cellpy-connectors
 uv sync
-# optional: live mount tests need a cellpy that includes #1058 / #1059
+# optional: editable sibling cellpy instead of the locked git pin
 uv pip install -e ../cellpy
 ```
 
@@ -28,19 +55,15 @@ cd cellpy
 uv pip install -e ../cellpy-connectors
 ```
 
-Do not commit a `[tool.uv.sources]` path override. The `dev` group pins
-cellpy to a git commit (currently the jepegit/cellpy#1249 merge, which adds
-rated ``checkup_readings(rates=…)`` and ``cellpy.utils.rate_token``), so
-`uv sync` runs the integration tests against a known cellpy; bump that `rev`
-on purpose. Rated reading names need that cellpy (or newer); older installs
-get a clear error when ``--reading-names`` asks for rates.
+Do not commit a `[tool.uv.sources]` **path** override. The `dev` group may
+pin cellpy to a git commit under `[tool.uv.sources]` so `uv sync` tests
+against a known revision; bump that `rev` on purpose. That pin never enters
+the published wheel metadata.
 
-## Ping
-
-With both packages installed:
+## Quick check
 
 ```bash
-uv run cellpy connectors ping
+cellpy connectors ping
 ```
 
 Prints `cellpy-connectors: ok` and exits 0. `cellpy --help` lists `connectors`
@@ -52,13 +75,13 @@ without importing this package.
 that have registered a spec (currently `batbase`):
 
 ```bash
-uv run cellpy connectors configure batbase
+cellpy connectors configure batbase
 ```
 
 Prompts are hidden and the values are not printed. On a machine with no
-keyring (CI, HPC), set the connector's environment variables instead. Resolution
-order for every secret is: explicit argument, environment variable, OS keyring.
-Secrets are never read from a config file.
+keyring (CI, HPC), set the connector's environment variables instead.
+Resolution order for every secret is: explicit argument, environment
+variable, OS keyring. Secrets are never read from a config file.
 
 ## BatBase
 
@@ -67,19 +90,19 @@ and issues OAuth2 client-credentials tokens at `/o/token/`. Create an API
 client in BatBase (user menu → API credentials), then either
 
 ```bash
-uv run cellpy connectors configure batbase          # id + secret -> OS keyring
+cellpy connectors configure batbase          # id + secret -> OS keyring
 # or, headless:
 export CELLPY_BATBASE_CLIENT_ID=... CELLPY_BATBASE_CLIENT_SECRET=...
-export CELLPY_BATBASE_URL=https://d1-odin-01.ad.ife.no   # default: http://localhost:8000
+export CELLPY_BATBASE_URL=https://batbase.example.org   # default: http://localhost:8000
 ```
 
 Then:
 
 ```bash
-uv run cellpy connectors batbase check                       # token + GET /api/
-uv run cellpy connectors batbase get test-cellpy-tag -p search=SAL_010
-uv run cellpy connectors batbase get project --all           # follow pagination
-uv run cellpy connectors batbase get '' --anonymous          # API index on a local dev server
+cellpy connectors batbase check                       # token + GET /api/
+cellpy connectors batbase get test-cellpy-tag -p search=SAL_010
+cellpy connectors batbase get project --all           # follow pagination
+cellpy connectors batbase get '' --anonymous          # API index on a local dev server
 ```
 
 From Python:
@@ -139,8 +162,8 @@ or rejected credentials raise `BatBaseAuthError` with the fix in the message.
 `--anonymous` / `anonymous=True` skips authentication; only a local dev server
 (`DJANGO_ENV` not production) allows that. Pass `scope="read write"` (or
 `--scope`) to request write access; BatBase grants it only to members of its
-`api-write` group. See
-[`.issueflows/04-designs-and-guides/batbase-client.md`](.issueflows/04-designs-and-guides/batbase-client.md).
+`api-write` group. Design notes:
+[batbase-client.md](https://github.com/cellpy/cellpy-connectors/blob/main/.issueflows/04-designs-and-guides/batbase-client.md).
 
 ### Process tests and post check-up readings
 
@@ -151,11 +174,9 @@ with `cellpy.utils.readings` and a BatBase with that endpoint.
 
 ```bash
 export CELLPY_BATBASE_PATH_MAP="smb://lab-share/pec=/data/raw/pec"   # stored URI prefix -> local folder
-uv run cellpy connectors batbase process 321 322 323 --dry-run       # load and show, post nothing
-uv run cellpy connectors batbase process 321 322 323                 # needs the write scope
-uv run cellpy connectors batbase process 321 --json                  # one JSON object per test
-uv run cellpy connectors batbase process 321 --reading-names names.json --dry-run --json
-uv run cellpy connectors batbase extract --file cell.cellpy --reading-names capacity_3c4,capacity_c4 --json
+cellpy connectors batbase process 321 322 323 --dry-run       # load and show, post nothing
+cellpy connectors batbase process 321 322 323                 # needs the write scope
+cellpy connectors batbase process 321 --json                  # one JSON object per test
 ```
 
 For each test id it reads `api/test-experiment/<id>/`, takes the raw files
@@ -174,9 +195,20 @@ Posting again updates the same readings. A test
 with no raw file, no loader or a missing file is reported and the others go
 on; the exit code is 1 if any test failed.
 
-`--reading-names` takes BatBase's JSON file `{test_id: [rules]}` (what the
-worker writes when `CELLPY_READING_NAMES=1`), an inline JSON object, or a
-comma-separated list of rated names (`capacity_3c4,capacity_c4,capacity_c20`).
+#### `--reading-names` (rated / protocol check-ups)
+
+```bash
+cellpy connectors batbase process 321 --reading-names names.json --dry-run --json
+cellpy connectors batbase extract --file cell.cellpy --reading-names capacity_3c4,capacity_c4 --json
+```
+
+`--reading-names` accepts:
+
+- BatBase's JSON file `{test_id: [rules]}` (what the worker writes when
+  `CELLPY_READING_NAMES=1`),
+- an inline JSON object, or
+- a comma-separated list of rated names (`capacity_3c4,capacity_c4,capacity_c20`).
+
 Rate rules call cellpy's `checkup_readings(rates=…)` (token grammar from
 `cellpy.utils.rate_token`, not a second copy here). Cycle/step rules pick an
 explicit cycle and rename. Optional `--cycle-policy`, `--rate-tolerance`, and
@@ -184,6 +216,10 @@ explicit cycle and rename. Optional `--cycle-policy`, `--rate-tolerance`, and
 `CELLPY_CONNECTORS_RATE_TOLERANCE` / `CELLPY_CONNECTORS_BALANCE_TOLERANCE`)
 pass through; defaults leave cellpy's behaviour unchanged. `extract` returns
 the same readings as JSON without posting or needing a BatBase token.
+
+Rated names need a cellpy that includes #1249 (or the `[cellpy]` extra once
+`cellpy>=2.1.7` is on PyPI). Older cellpy installs get a clear error when
+`--reading-names` asks for rates.
 
 `--cellpy-targets` writes each loaded cell to a path BatBase chooses. The
 file is a JSON object of test id to path (`-` reads it from stdin). A path
@@ -194,7 +230,7 @@ a failed run leaves the previous file in place and does not post readings.
 BatBase registers the new `TestDataFile` from the JSON; this command does not.
 
 ```bash
-uv run cellpy connectors batbase process 321 --cellpy-targets targets.json --cellpy-root /data/processed --json
+cellpy connectors batbase process 321 --cellpy-targets targets.json --cellpy-root /data/processed --json
 ```
 
 `targets.json`:
@@ -220,9 +256,9 @@ bounded memory. `--file`
 needs no token. Test ids look up the primary `kind=cellpy` file on the test.
 
 ```bash
-uv run cellpy connectors batbase read --file /data/processed/cell.cellpy --what summary
-uv run cellpy connectors batbase read 321 --what steps --columns cycle,voltage
-uv run cellpy connectors batbase read --file cell.cellpy --what meta
+cellpy connectors batbase read --file /data/processed/cell.cellpy --what summary
+cellpy connectors batbase read 321 --what steps --columns cycle,voltage
+cellpy connectors batbase read --file cell.cellpy --what meta
 ```
 
 `--series` (summary only) is a small vocabulary in this package:
@@ -236,7 +272,7 @@ a local `.cellpy` path (or `{path, raw_uris}` for cell-level files) and calls
 `read` with no token:
 
 ```bash
-uv run cellpy connectors batbase read --what summary --files files.json --columns cycle,discharge_capacity --json
+cellpy connectors batbase read --what summary --files files.json --columns cycle,discharge_capacity --json
 ```
 
 ```json
@@ -286,6 +322,6 @@ Tests that invoke the live `cellpy` CLI, or the cellpy `MetadataSource`
 contract, skip if cellpy is missing or predates the plugin mount / #784.
 File-pointer checks need cellpy >= 2.1.5.post7.
 
-## Python
+## Changelog
 
-3.13+. Day-to-day toolchain is **uv** (`uv sync`, `uv run pytest`).
+See [HISTORY.md](https://github.com/cellpy/cellpy-connectors/blob/main/HISTORY.md).

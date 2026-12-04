@@ -1,0 +1,24 @@
+# History
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+
+First public packaging cut (not yet published to PyPI until Trusted Publishing
+and the matching cellpy release are in place).
+
+* Pluggable cellpy CLI group `cellpy connectors` (`cellpy.cli_plugins`) with
+  `ping`, `configure`, and the BatBase subcommands (`check`, `get`, `process`,
+  `extract`, `read`).
+* BatBase metadata source adapter on `cellpy.metadata_sources` (`batbase`).
+* `process` / `extract` support `--reading-names` (BatBase JSON rules or a
+  comma-separated rated-name list such as `capacity_3c4,capacity_c4`), plus
+  optional `--cycle-policy` / `--rate-tolerance` / `--balance-tolerance`.
+  Rated names need a cellpy that includes jepegit/cellpy#1249
+  (`checkup_readings(rates=…)` / `cellpy.utils.rate_token`).
+* Streaming multi-file / cell-level `.cellpy` ingest via
+  `cellpy.readers.streaming`, optional PEC chunked reads, and `read --files`
+  for the BatBase worker contract.
+* Packaging: hatchling wheel + filtered sdist, optional
+  `cellpy-connectors[cellpy]` extra (`cellpy>=2.1.7` placeholder until that
+  release is on PyPI), GitHub Actions CI and Trusted Publishing workflows.

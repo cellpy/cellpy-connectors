@@ -145,6 +145,11 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+cellpy = [
+    { name = "cellpy" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "cellpy" },
@@ -153,11 +158,13 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cellpy", marker = "extra == 'cellpy'", git = "https://github.com/jepegit/cellpy?rev=4c338949333d14ca0737dc745ae115fe090ab583" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "requests", specifier = ">=2.34.2" },
-    { name = "typer" },
+    { name = "typer", specifier = ">=0.12" },
 ]
+provides-extras = ["cellpy"]
 
 [package.metadata.requires-dev]
 dev = [

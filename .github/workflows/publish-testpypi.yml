@@ -1,0 +1,42 @@
+name: Publish to TestPyPI
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Build package
+        run: uv build
+
+      - name: Twine check
+        run: uvx twine check dist/*
+
+      - name: Install wheel in a clean venv and load entry points
+        run: |
+          uv venv /tmp/cc-verify
+          uv pip install --python /tmp/cc-verify/bin/python dist/*.whl
+          /tmp/cc-verify/bin/python - <<'PY'
+          import cellpy_connectors as m
+          from importlib.metadata import entry_points
+
+          assert m.__version__
+          cli = list(entry_points(group="cellpy.cli_plugins"))
+          assert any(e.name == "connectors" for e in cli), cli
+          print("ok", m.__version__)
+          PY
+
+      - name: Publish to TestPyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/

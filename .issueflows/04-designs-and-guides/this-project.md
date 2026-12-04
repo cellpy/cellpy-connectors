@@ -46,7 +46,18 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 
 - **Static version (uv):** `[project] version` lives in `pyproject.toml`
   (currently `0.1.0`). Bump with `uv version --bump <level>` before the
-  release commit.
+  release commit; keep `cellpy_connectors.__version__` in sync.
+- **HISTORY.md** records user-facing changes; GitHub Release notes copy from it.
+- **CI:** `.github/workflows/ci.yml` (pytest + `uv build` + `twine check`).
+- **Publish:** Trusted Publishing via `.github/workflows/release.yml` on
+  `release: published` (`pypi` environment) and optional TestPyPI dry run
+  (`publish-testpypi.yml`, `workflow_dispatch`, `testpypi` environment).
+  No PyPI API tokens in GitHub secrets.
+- **Sdist:** hatch `[tool.hatch.build.targets.sdist] only-include` keeps
+  `.cursor/`, `.issueflows/`, and `uv.lock` out of the published sdist.
+- **cellpy peer:** optional extra `cellpy-connectors[cellpy]` →
+  `cellpy>=2.1.7` (placeholder until that release is on PyPI). Dev git pin
+  stays under `[tool.uv.sources]` only.
 
 ## Entry points
 
@@ -75,4 +86,5 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
   unchanged; that registry and `FileRef` shipped in the same post.
 - Credential precedence and the HTTP base: [connector-base.md](connector-base.md);
   BatBase specifics: [batbase-client.md](batbase-client.md)
-- No GitHub Actions yet
+- GitHub Actions: CI on push/PR; Trusted Publishing on GitHub Release
+  (see Release & version bump above)

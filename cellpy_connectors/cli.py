@@ -11,6 +11,9 @@ app = typer.Typer(
     help="Connector commands.",
     no_args_is_help=True,
     add_completion=False,
+    # Plain text: BatBase parses CLI stdout/stderr; Rich markup splits
+    # ``--flags`` across ANSI codes under GitHub Actions and breaks logs/tests.
+    rich_markup_mode=None,
 )
 
 
@@ -74,6 +77,7 @@ batbase_app = typer.Typer(
     help="BatBase connector.",
     no_args_is_help=True,
     add_completion=False,
+    rich_markup_mode=None,
 )
 app.add_typer(batbase_app, name="batbase")
 

@@ -318,13 +318,16 @@ def test_extract_cli_json_from_cellpy(tmp_path):
 
 
 def test_cli_process_accepts_reading_names_flag(tmp_path):
+    from tests._text import plain
+
     names = tmp_path / "names.json"
     names.write_text(json.dumps({"7": [{"reading": "capacity", "rate": "c4", "name": "capacity_c4"}]}))
     result = CliRunner().invoke(cli.app, ["batbase", "process", "--help"])
+    help_text = plain(result.output)
     assert result.exit_code == 0
-    assert "--reading-names" in result.output
-    assert "--cycle-policy" in result.output
-    assert "--rate-tolerance" in result.output
+    assert "--reading-names" in help_text
+    assert "--cycle-policy" in help_text
+    assert "--rate-tolerance" in help_text
 
 
 def test_cli_rejects_bad_reading_names():

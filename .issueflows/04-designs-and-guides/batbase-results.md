@@ -84,6 +84,22 @@ Peak RSS of one whole-file `cellpy.get` is ~7.5× the raw file since jepegit/cel
 | Passthrough (`pec_csv`) | `CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS`: unset / `all` (default) keeps every export column in the raw frame; `none` keeps only cellpy's core columns (`passthrough_columns=[]`); a comma list keeps core plus those. Goes to `get`, `build` and `append`. Steps, summary and `checkup_readings` (core `potential` / `current`) do not change, and BatBase reads only summary, steps and meta, so `none` is safe for BatBase. It does drop vendor extras such as `temp_degc` from the stored `.cellpy` raw, so it stays opt-in. Change it together with a Re-process: an append with a different setting fills the missing columns of the new rows with nulls |
 | JSON | `largest_raw_mib`, `total_raw_mib`, `estimated_peak_rss_mib` (factor × largest; when chunked, the smaller of that and `500 + 4 × chunk_rows/1000 + 0.12 × largest` MiB, `1 ×` per 1000 rows core-only, fitted a little high to jepegit/cellpy#1240), `ingest` `{path: get|stream, mode, forced_stream, isolated, chunk_rows, passthrough_columns}`. Set once raw stamps are known, also on failures after that. BatBase's own MiB preflight stays the gate |
 
+## State of charge on process
+
+BatBase plots SoC per cycle by default (the "Discharge capacity" chart on the
+cell history page counts every Ah discharged in a cycle, so check-up cycles
+with extra charges look like more than the nominal capacity). SoC is computed
+once, when the file is written, so every reader of the `.cellpy` sees it.
+
+| Topic | Decision |
+| --- | --- |
+| What | cellpy `add_soc` (jepegit/cellpy#1246): `soc_start`, `soc_end` (%, unclamped), `ah_balance_start` / `_end` / `_max` / `_min` (Ah). Default anchor `first_full_state`; the balance resets per `test_id` |
+| Nominal | `soc_nominal(get_kwargs)`: the test's `nominal_capacity` with its unit (`"64.0 Ah"`) and `nom_cap_specifics`. Always passed explicitly: a stored file holds the bare number, and a reopened cell reads it as `mAh/g` |
+| Where | In-memory: `add_soc_cell(cell, nominal)` before the save. Streamed: `add_soc_file(path, nominal)` on the built file after the meta stamp: reopened with `load_raw=False`, and only `summary.parquet` is rewritten (zstd 3, as cellpy writes it); the other members are copied byte for byte. Not reopen-and-save, for the `cellpy_units` reason above |
+| Failure | Never fails the test. `soc` in the per-test JSON: `{added: true, nominal}` or `{added: false, reason}` (no nominal capacity, `CELLPY_CONNECTORS_SOC=off`, or cellpy's error) |
+| Off switch | `CELLPY_CONNECTORS_SOC=off` (`0` / `false` / `no` too). Default on |
+| Old files | Files written before this have no SoC columns; `read` answers them as null with a "missing" warning. A Re-process adds them |
+
 ## `read --files` for the BatBase worker (#18)
 
 BatBase stage 6 writes `{test_id: local path}` (or an object with `path` +

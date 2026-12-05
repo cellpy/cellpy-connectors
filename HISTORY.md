@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+* **State of charge on process**: `process` adds cellpy's `add_soc` summary
+  columns (`soc_start`, `soc_end` in %, and the Ah-balance columns) to every
+  `.cellpy` it writes, from the test's BatBase nominal capacity passed with its
+  unit. Streamed files get them by rewriting only `summary.parquet`. A test
+  without a nominal capacity, or one cellpy cannot add SoC to, is still
+  processed; the per-test JSON says why under `soc`.
+  `CELLPY_CONNECTORS_SOC=off` turns it off.
 * **BatBase User MCP v0** (`cellpy-connectors[mcp]`, console script
   `batbase-mcp`): Streamable HTTP thin client over BatBase `/api/` with
   read-only tools, safety annotations, per-user Bearer tokens, and no cellpy

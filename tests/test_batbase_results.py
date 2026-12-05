@@ -383,6 +383,7 @@ def test_without_targets_json_adds_cellpy_null_and_raw_inputs(tmp_path):
         "total_raw_mib",
         "estimated_peak_rss_mib",
         "ingest",
+        "soc",
     }
     assert payload["ingest"] == {
         "path": "get",
@@ -1091,3 +1092,83 @@ def test_unmatched_readings_tests_report_errors(tmp_path):
     assert target2.read_bytes() == b"old"
 
 
+
+
+def _commercial_row(raw, **extra):
+    return {
+        "id": 7,
+        "device": 3,
+        "specific_basis": None,
+        "nominal_capacity_value": 64,
+        "nominal_capacity_unit": "Ah",
+        "files": [_file(str(raw))],
+        **extra,
+    }
+
+
+def test_soc_is_added_with_the_nominal_capacity_and_its_unit(tmp_path):
+    raw = tmp_path / "a.csv"
+    raw.write_bytes(b"raw")
+    calls = []
+    result = _process(
+        tmp_path,
+        FakeClient({7: _commercial_row(raw)}),
+        cellpy_target=str(tmp_path / "out.cellpy"),
+        load=lambda paths, loader, **kwargs: "cell",
+        save=_save_bytes(b"cellpy"),
+        add_soc_cell=lambda cell, nominal: calls.append((cell, nominal)),
+    )
+
+    assert result.ok, result.error
+    assert calls == [("cell", {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute"})]
+    assert result.soc == {"added": True, "nominal": "64.0 Ah"}
+    assert result.as_dict()["soc"] == result.soc
+
+
+def test_soc_is_skipped_without_a_nominal_capacity(tmp_path):
+    raw = tmp_path / "a.csv"
+    raw.write_bytes(b"raw")
+    calls = []
+    result = _process(
+        tmp_path,
+        FakeClient({7: _row(_file(str(raw)))}),
+        add_soc_cell=lambda cell, nominal: calls.append(nominal),
+    )
+
+    assert result.ok, result.error
+    assert calls == []
+    assert result.soc == {"added": False, "reason": "no nominal capacity"}
+
+
+def test_a_failed_soc_is_reported_and_the_file_still_written(tmp_path):
+    raw = tmp_path / "a.csv"
+    raw.write_bytes(b"raw")
+    target = tmp_path / "out.cellpy"
+
+    def fail(cell, nominal):
+        raise ValueError("add_soc: summary is empty")
+
+    client = FakeClient({7: _commercial_row(raw)})
+    result = _process(
+        tmp_path,
+        client,
+        cellpy_target=str(target),
+        load=lambda paths, loader, **kwargs: "cell",
+        save=_save_bytes(b"cellpy"),
+        add_soc_cell=fail,
+    )
+
+    assert result.ok, result.error
+    assert result.soc == {"added": False, "reason": "ValueError: add_soc: summary is empty"}
+    assert target.read_bytes() == b"cellpy"
+    assert client.posted
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", "0", "false", "no"])
+def test_soc_env_turns_it_off(monkeypatch, value):
+    from cellpy_connectors.batbase_results import add_soc_columns, soc_enabled
+
+    monkeypatch.setenv("CELLPY_CONNECTORS_SOC", value)
+    assert soc_enabled() is False
+    answer = add_soc_columns("cell", {"nominal_capacity": "1 Ah", "nom_cap_specifics": "absolute"}, lambda c, n: None)
+    assert answer == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}

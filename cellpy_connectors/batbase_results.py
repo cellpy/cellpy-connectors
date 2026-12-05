@@ -24,9 +24,14 @@ For each BatBase test id:
    (capacity Ah, dc_resistance mOhm, ocv V). Optional ``reading_names`` /
    ``ReadingOptions`` pass BatBase rated names into ``rates=`` / cycle pick
    (``cellpy_connectors.reading_names``).
-4. When a ``.cellpy`` target is set, write that file atomically (callers
+4. Add state-of-charge columns to the summary (`add_soc_columns`, cellpy
+   ``add_soc``): ``soc_start`` / ``soc_end`` (%) and the Ah-balance columns,
+   from the test's nominal capacity. Skipped, never failed, when the test has
+   no nominal capacity or cellpy cannot add them (``soc`` in the result);
+   ``CELLPY_CONNECTORS_SOC=off`` turns it off.
+5. When a ``.cellpy`` target is set, write that file atomically (callers
    register it).
-5. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
+6. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
    BatBase keeps one reading per (test, name, source), so processing again
    updates. A failed write skips the post. ``dry_run`` skips the post (and
    the write); ``batbase extract`` returns readings JSON without an API post.
@@ -89,6 +94,7 @@ class ProcessResult:
     total_raw_mib: float | None = None
     estimated_peak_rss_mib: float | None = None
     ingest: dict[str, Any] | None = None
+    soc: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -109,6 +115,7 @@ class ProcessResult:
             "total_raw_mib": self.total_raw_mib,
             "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
             "ingest": self.ingest,
+            "soc": self.soc,
         }
 
 
@@ -118,6 +125,7 @@ RSS_FACTOR_ENV_VAR = "CELLPY_CONNECTORS_RSS_FACTOR"
 CHUNK_ROWS_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_ROWS"
 CHUNK_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_MIN_MIB"
 PASSTHROUGH_ENV_VAR = "CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS"
+SOC_ENV_VAR = "CELLPY_CONNECTORS_SOC"
 DEFAULT_STREAM_MIN_MIB = 256.0
 #: Peak RSS of one ``pec_csv`` ``cellpy.get`` is ~11.6x the file size (362 MiB -> ~4.2 GiB).
 DEFAULT_RSS_FACTOR = 12.0
@@ -732,6 +740,89 @@ def _default_append(existing: Path, paths: list[Path], loader: str, out: Path, *
     )
 
 
+def soc_enabled(env: dict[str, str] | None = None) -> bool:
+    """False when ``CELLPY_CONNECTORS_SOC`` is ``off`` (or ``0`` / ``false`` / ``no``)."""
+    text = ((os.environ if env is None else env).get(SOC_ENV_VAR) or "").strip().lower()
+    return text not in ("off", "0", "false", "no", "none", "never")
+
+
+def soc_nominal(get_kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """``add_soc`` keywords from the test's ``cellpy.get`` keywords, or ``None``.
+
+    The nominal capacity is passed with its unit (``"64.0 Ah"``): a ``.cellpy``
+    file stores it as a bare number, which cellpy reads back as mAh/g.
+    """
+    nominal = get_kwargs.get("nominal_capacity")
+    specifics = get_kwargs.get("nom_cap_specifics")
+    if not nominal or not specifics:
+        return None
+    return {"nom_cap": nominal, "nom_cap_specifics": specifics}
+
+
+def _default_add_soc_cell(cell, nominal: dict[str, Any]) -> None:
+    cell.add_soc(**nominal)
+
+
+def _summary_parquet_bytes(frame) -> bytes:
+    """``summary.parquet`` bytes the way cellpy's v9 writer makes them."""
+    import io
+
+    to_write = frame
+    name = getattr(getattr(frame, "index", None), "name", None)
+    if name is not None:
+        to_write = frame.reset_index(drop=name in frame.columns)
+    buffer = io.BytesIO()
+    to_write.to_parquet(buffer, index=False, engine="pyarrow", compression="zstd", compression_level=3)
+    return buffer.getvalue()
+
+
+def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> None:
+    """Add the SOC columns to a streamed v9 ``.cellpy`` in place.
+
+    The file is opened without raw rows. Only ``summary.parquet`` is rewritten;
+    the other members are copied byte for byte (see `_default_stamp`).
+    """
+    import cellpy
+    from cellpy.readers.cellpy_file.format import V9_SUMMARY_PARQUET
+
+    cell = cellpy.get(str(path), load_raw=False)
+    cell.add_soc(**nominal)
+    summary = _summary_parquet_bytes(cell.data.summary)
+    del cell
+    rewritten = path.with_name(f".{path.stem}.soc{path.suffix}")
+    try:
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(rewritten, "w") as target:
+            for info in source.infolist():
+                if info.filename == V9_SUMMARY_PARQUET:
+                    target.writestr(info, summary)
+                    continue
+                with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+        os.replace(rewritten, path)
+    except Exception:
+        rewritten.unlink(missing_ok=True)
+        raise
+
+
+def add_soc_columns(target: Any, get_kwargs: dict[str, Any], add: Callable[[Any, dict[str, Any]], None]) -> dict[str, Any]:
+    """Run ``add(target, nominal)`` and say what happened; never raises.
+
+    ``target`` is a loaded cell or a built ``.cellpy`` path. The answer is the
+    result's ``soc``: ``{"added": True, "nominal": ...}`` or
+    ``{"added": False, "reason": ...}``.
+    """
+    if not soc_enabled():
+        return {"added": False, "reason": f"{SOC_ENV_VAR}=off"}
+    nominal = soc_nominal(get_kwargs)
+    if nominal is None:
+        return {"added": False, "reason": "no nominal capacity"}
+    try:
+        add(target, nominal)
+    except Exception as exc:
+        return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return {"added": True, "nominal": nominal["nom_cap"]}
+
+
 V9_META_JSON = "meta.json"
 
 
@@ -1220,6 +1311,8 @@ def process_test(
         [Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]
     ] = _default_open_built_slices,
     stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
+    add_soc_cell: Callable[[Any, dict[str, Any]], None] = _default_add_soc_cell,
+    add_soc_file: Callable[[Path, dict[str, Any]], None] = _default_add_soc_file,
     memory: MemoryPolicy | None = None,
     run_isolated: Callable[..., Any] = _run_in_child,
     reading_names: dict[int, list[dict[str, Any]]] | list[str] | None = None,
@@ -1244,6 +1337,9 @@ def process_test(
     The test's cell metadata (`cell_metadata`) goes to ``load`` / ``build`` /
     ``append`` as ``cellpy.get`` keywords. Its ``meta`` part is set on the
     loaded cell, or on the streamed file with ``stamp``.
+
+    State-of-charge columns (`add_soc_columns`) are added before the write:
+    ``add_soc_cell`` on a loaded cell, ``add_soc_file`` on a streamed file.
 
     ``memory`` (default `MemoryPolicy.from_env`) is checked against the
     largest raw file: above ``stream_min_mib`` a single file is streamed too;
@@ -1342,6 +1438,7 @@ def process_test(
             cell = load(load_paths, loader, **get_kwargs)
             apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
             result.readings = readings_payload(test_id, extract(cell))
+            result.soc = add_soc_columns(cell, get_kwargs, add_soc_cell)
             if destination is not None:
                 _record_target(result, spec, destination)
                 if not dry_run:
@@ -1384,6 +1481,7 @@ def process_test(
                         compact_test_ids=compact_ids,
                         external_id=metadata.external_id,
                     )
+                result.soc = add_soc_columns(built, get_kwargs, add_soc_file)
                 if spec is not None and spec.readings_tests:
                     slices = open_built_slices(built, spec.readings_tests, path_map)
                     owner_uris = spec.readings_tests.get(test_id)

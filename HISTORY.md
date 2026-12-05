@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+* **BatBase User MCP v0** (`cellpy-connectors[mcp]`, console script
+  `batbase-mcp`): Streamable HTTP thin client over BatBase `/api/` with
+  read-only tools, safety annotations, per-user Bearer tokens, and no cellpy
+  in-process. Deploy as a sibling process beside gunicorn / mod_wsgi / Docker
+  — see `docs/batbase-mcp.md`.
+
 ## [0.1.0] - 2026-12-04
 
 First public packaging cut (not yet published to PyPI until Trusted Publishing

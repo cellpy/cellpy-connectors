@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Jan Petter Maehlen", email = "jepe@ife.no" },
 ]
-keywords = ["cellpy", "battery", "connectors", "batbase"]
+keywords = ["cellpy", "battery", "connectors", "batbase", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -36,6 +36,13 @@ dependencies = [
 # Unverified until that version exists on PyPI — install without the extra
 # still works; rated --reading-names needs that cellpy (or the git pin below).
 cellpy = ["cellpy>=2.1.7"]
+# User MCP v0 (Streamable HTTP thin client). Keep out of the default install so
+# BatBase hosts that only need the connector CLI stay memory-light.
+mcp = [
+    "mcp>=2.0",
+    "typing-extensions>=4.16",
+    "uvicorn>=0.30",
+]
 
 [project.urls]
 Homepage = "https://github.com/cellpy/cellpy-connectors"
@@ -49,10 +56,16 @@ connectors = "cellpy_connectors.cli:app"
 [project.entry-points."cellpy.metadata_sources"]
 batbase = "cellpy_connectors.batbase_source:BatBaseMetadataSource"
 
+[project.scripts]
+batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
+
 [dependency-groups]
 dev = [
     "cellpy",
+    "mcp>=2.0",
     "pytest",
+    "typing-extensions>=4.16",
+    "uvicorn>=0.30",
 ]
 
 [tool.hatch.build.targets.wheel]

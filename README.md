@@ -10,8 +10,10 @@ It includes a no-I/O `ping` command, shared credential helpers
 `MetadataSource` adapter (`BatBaseMetadataSource`, entry point
 `cellpy.metadata_sources`).
 
-Requires **Python 3.13+**. There is no standalone `cellpy-connectors`
-console script — install next to cellpy and use `cellpy connectors …`.
+Requires **Python 3.13+**. The connector CLI mounts under `cellpy connectors …`.
+Optional **User MCP** (`pip install "cellpy-connectors[mcp]"`) adds the
+`batbase-mcp` Streamable HTTP server — a separate process over BatBase `/api/`
+(read-only; see `docs/batbase-mcp.md`).
 
 ## Install
 

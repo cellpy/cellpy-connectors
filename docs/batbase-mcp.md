@@ -1,0 +1,119 @@
+# BatBase User MCP v0
+
+Read-only Streamable HTTP MCP server that calls BatBase `/api/` through
+`BatBaseClient`. **Separate process** — never import cellpy, never write, no
+OAuth discovery yet (per-user Bearer / client-credentials). Design: project
+store `batbase-mcp-servers-design.md` phase C.
+
+## Install
+
+```bash
+pip install "cellpy-connectors[mcp]"
+# or from a checkout:
+uv sync --extra mcp
+```
+
+## Run
+
+```bash
+# Token already issued (preferred for remote clients that send Authorization):
+export CELLPY_BATBASE_URL=https://d1-odin-01.ad.ife.no:8500
+export BATBASE_MCP_TOKEN=…          # or CELLPY_BATBASE_TOKEN
+batbase-mcp --host 127.0.0.1 --port 8100
+
+# Or client-credentials (process fetches tokens itself):
+export CELLPY_BATBASE_CLIENT_ID=…
+export CELLPY_BATBASE_CLIENT_SECRET=…
+batbase-mcp
+```
+
+Streamable HTTP endpoint: `http://127.0.0.1:8100/mcp` (path overridable with
+`--path` / `$BATBASE_MCP_PATH`). Clients that support HTTP MCP should send
+`Authorization: Bearer <token>` on every request; that token is forwarded to
+BatBase and is the real permission boundary.
+
+Flags: `--host`, `--port`, `--path`, `-v`. Env: `BATBASE_MCP_HOST`,
+`BATBASE_MCP_PORT`, `BATBASE_MCP_PATH`, `BATBASE_MCP_TOKEN`, plus the usual
+`CELLPY_BATBASE_*` variables.
+
+## Safety
+
+- All tools carry `readOnlyHint` / non-destructive annotations (advisory only).
+- Page size ≤ 50; summary preview rows ≤ 50.
+- Rate limit: 60 tool calls / minute / token (process-local).
+- Audit log line per call (tool, arg hash, row count, latency) — no secrets.
+- Free-text BatBase fields tagged as untrusted data in tool results.
+
+## Deployment (three setups)
+
+The MCP server is **not** mounted inside Django / gunicorn / mod_wsgi. It is a
+sibling process (or container) that talks to BatBase over HTTP. Keep its RSS
+small: one worker, no cellpy.
+
+### 1. Staging (Apache TLS → gunicorn)
+
+BatBase already runs as gunicorn behind Apache (`batbase.service` on
+`127.0.0.1:8000`). Add a **second** systemd unit that runs `batbase-mcp` on
+loopback (example `127.0.0.1:8100`), then ProxyPass only `/mcp` to it from the
+staging vhost — or keep MCP laptop-only and point it at staging HTTPS `/api/`.
+
+Example unit sketch (do **not** apply from this PR; ops owns the host):
+
+```ini
+[Service]
+User=apache
+WorkingDirectory=/var/local/www/django/batbase-staging
+Environment=CELLPY_BATBASE_URL=https://127.0.0.1:8500
+EnvironmentFile=-/etc/batbase/mcp.env
+ExecStart=/var/local/www/django/batbase-staging/.venv/bin/batbase-mcp --host 127.0.0.1 --port 8100
+Restart=on-failure
+MemoryMax=256M
+```
+
+Install the `[mcp]` extra into a **dedicated** venv if you do not want `mcp` /
+uvicorn in the web venv. Never run `uv sync` against the live gunicorn venv
+from an agent session.
+
+### 2. Production (Apache with mod_wsgi *or* Apache → gunicorn)
+
+Production may still be mod_wsgi in some deployments, or Apache reverse-proxy
+to gunicorn (`batbase-prod`). Either way: **do not** load MCP inside the WSGI
+process. Run `batbase-mcp` as its own service / container and either:
+
+- Proxy `/mcp` from the Apache vhost to `127.0.0.1:8100`, or
+- Expose MCP only on a private interface / VPN and let scientist clients reach
+  BatBase `/api/` through the MCP host.
+
+mod_wsgi cannot host Streamable HTTP MCP; a sibling uvicorn (via `batbase-mcp`)
+is required.
+
+### 3. Docker Compose
+
+Add a service next to `web` in `deploy/docker-compose.app.yml` (or the full
+stack). Example sketch:
+
+```yaml
+  batbase-mcp:
+    image: batbase:${IMAGE_TAG:-local}   # or a slim image with cellpy-connectors[mcp]
+    command: ["batbase-mcp", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      CELLPY_BATBASE_URL: http://web:8000
+      BATBASE_MCP_TOKEN: ${BATBASE_MCP_TOKEN}
+    ports:
+      - "127.0.0.1:8100:8100"
+    mem_limit: 256m
+    depends_on: [web]
+```
+
+Point `CELLPY_BATBASE_URL` at the Django service name inside the compose
+network. Do not share the cellpy worker container with MCP.
+
+## Tools (v0)
+
+`bb_whoami`, `bb_list_projects`, `bb_find_cells`, `bb_get_cell`,
+`bb_list_tests`, `bb_get_test`, `bb_list_protocols`, `bb_get_protocol`,
+`bb_list_slurries`, `bb_get_slurry`, `bb_list_readings`, `bb_list_files`,
+`bb_cellpy_status` (needs BatBase `/api/test-processing-run/`),
+`bb_summary_preview`, `bb_search`.
+
+No create/update/delete tools in v0.

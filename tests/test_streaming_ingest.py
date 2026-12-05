@@ -53,10 +53,10 @@ def raws(tmp_path) -> list[Path]:
     return [Path(shutil.copy2(PEC_DIR / name, folder / name)) for name in NAMES]
 
 
-def _in_memory_campaign(paths):
-    cell = cellpy.get(str(paths[0]), instrument="pec_csv")
+def _in_memory_campaign(paths, **get_kwargs):
+    cell = cellpy.get(str(paths[0]), instrument="pec_csv", **get_kwargs)
     for path in paths[1:]:
-        cell.merge([cellpy.get(str(path), instrument="pec_csv")], mode="campaign")
+        cell.merge([cellpy.get(str(path), instrument="pec_csv", **get_kwargs)], mode="campaign")
     return cell
 
 
@@ -296,3 +296,63 @@ def test_core_only_raw_keeps_steps_summary_and_readings(raws, tmp_path):
     built_columns = set(cellpy.get(str(target)).data.raw.columns)
     assert built_columns < set(oracle.data.raw.columns)
     assert "temp_degc" in oracle.data.raw.columns and "temp_degc" not in built_columns
+
+
+class CommercialClient(Client):
+    """A commercial cell (``specific_basis`` null) with an absolute nominal capacity."""
+
+    def get(self, endpoint, **params):
+        row = super().get(endpoint, **params)
+        return {
+            **row,
+            "device": 1,
+            "specific_basis": None,
+            "nominal_capacity_value": 0.5,
+            "nominal_capacity_unit": "Ah",
+        }
+
+
+def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    client = CommercialClient(raws[0])
+    result = process_test(
+        client,
+        25195,
+        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)),
+    )
+
+    assert result.ok, result.error
+    assert result.soc == {"added": True, "nominal": "0.5 Ah"}
+    built = cellpy.get(str(target))
+    summary = built.data.summary
+    for name in ("soc_start", "soc_end", "ah_balance_start", "ah_balance_end"):
+        assert name in summary.columns
+    oracle = _in_memory_campaign(
+        raws, cycle_mode="full_cell", nominal_capacity="0.5 Ah", nom_cap_specifics="absolute"
+    )
+    oracle.add_soc(nom_cap="0.5 Ah", nom_cap_specifics="absolute")
+    expected = oracle.data.summary.reset_index(drop=True)
+    pd.testing.assert_frame_equal(
+        summary.reset_index(drop=True)[list(expected.columns)], expected, check_dtype=False
+    )
+    pd.testing.assert_frame_equal(
+        built.data.steps.reset_index(drop=True), oracle.data.steps.reset_index(drop=True), check_dtype=False
+    )
+    assert len(built.data.raw) == len(oracle.data.raw)
+    assert sorted(path.name for path in target.parent.iterdir()) == ["cell.cellpy"]
+
+
+def test_soc_off_leaves_the_summary_without_soc(raws, tmp_path, monkeypatch):
+    monkeypatch.setenv("CELLPY_CONNECTORS_SOC", "off")
+    target = tmp_path / "processed" / "cell.cellpy"
+    result = process_test(
+        CommercialClient(raws[0]),
+        25195,
+        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)),
+    )
+
+    assert result.ok, result.error
+    assert result.soc == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
+    assert "soc_end" not in cellpy.get(str(target)).data.summary.columns

@@ -1120,9 +1120,27 @@ def test_soc_is_added_with_the_nominal_capacity_and_its_unit(tmp_path):
     )
 
     assert result.ok, result.error
+    # One test loaded in memory: nothing to carry across.
     assert calls == [("cell", {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute"})]
-    assert result.soc == {"added": True, "nominal": "64.0 Ah"}
+    assert result.soc == {"added": True, "nominal": "64.0 Ah", "carry_across_tests": False}
     assert result.as_dict()["soc"] == result.soc
+
+
+def test_soc_carry_across_tests_goes_to_add_when_asked():
+    from cellpy_connectors.batbase_results import add_soc_columns
+
+    calls = []
+    answer = add_soc_columns(
+        "built.cellpy",
+        {"nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute"},
+        lambda target, nominal: calls.append((target, nominal)),
+        carry_across_tests=True,
+    )
+
+    assert calls == [
+        ("built.cellpy", {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute", "carry_across_tests": True})
+    ]
+    assert answer == {"added": True, "nominal": "64.0 Ah", "carry_across_tests": True}
 
 
 def test_soc_is_skipped_without_a_nominal_capacity(tmp_path):

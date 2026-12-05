@@ -93,10 +93,11 @@ once, when the file is written, so every reader of the `.cellpy` sees it.
 
 | Topic | Decision |
 | --- | --- |
-| What | cellpy `add_soc` (jepegit/cellpy#1246): `soc_start`, `soc_end` (%, unclamped), `ah_balance_start` / `_end` / `_max` / `_min` (Ah). Default anchor `first_full_state`; the balance resets per `test_id` |
+| What | cellpy `add_soc` (jepegit/cellpy#1246): `soc_start`, `soc_end` (%, unclamped), `ah_balance_start` / `_end` / `_max` / `_min` (Ah). Default anchor `first_full_state` |
+| Across tests | A cell-level (`campaign`) build passes `carry_across_tests=True` (cellpy 2.2.0, jepegit/cellpy#1269): one Ah balance over all the file's tests in summary row order, anchored once. Without it the balance reset at each `test_id`, so SoC fell to 0 % at every test start and tests without a deep discharge sat at about 40 %. On SK05A30027 (90 tests, 3,900 cycles) the range went from −41..116 % to −4..111 %; the slow rise left (full charge ~98 % → ~110 %) is coulomb-counting drift from one anchor. Single-test files (in-memory, `continuation`) are one `test_id` and keep the default. Alternative: re-anchor at each capacity check — not offered by cellpy, and it hides the drift instead of showing it |
 | Nominal | `soc_nominal(get_kwargs)`: the test's `nominal_capacity` with its unit (`"64.0 Ah"`) and `nom_cap_specifics`. Always passed explicitly: a stored file holds the bare number, and a reopened cell reads it as `mAh/g` |
 | Where | In-memory: `add_soc_cell(cell, nominal)` before the save. Streamed: `add_soc_file(path, nominal)` on the built file after the meta stamp: reopened with `load_raw=False`, and only `summary.parquet` is rewritten (zstd 3, as cellpy writes it); the other members are copied byte for byte. Not reopen-and-save, for the `cellpy_units` reason above |
-| Failure | Never fails the test. `soc` in the per-test JSON: `{added: true, nominal}` or `{added: false, reason}` (no nominal capacity, `CELLPY_CONNECTORS_SOC=off`, or cellpy's error) |
+| Failure | Never fails the test. `soc` in the per-test JSON: `{added: true, nominal, carry_across_tests}` or `{added: false, reason}` (no nominal capacity, `CELLPY_CONNECTORS_SOC=off`, or cellpy's error) |
 | Off switch | `CELLPY_CONNECTORS_SOC=off` (`0` / `false` / `no` too). Default on |
 | Old files | Files written before this have no SoC columns; `read` answers them as null with a "missing" warning. A Re-process adds them |
 

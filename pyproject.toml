@@ -31,11 +31,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Placeholder floor for the next cellpy release that includes
-# jepegit/cellpy#1245 / #1246 / #1249 (rate tokens + rated checkup_readings).
-# Unverified until that version exists on PyPI — install without the extra
-# still works; rated --reading-names needs that cellpy (or the git pin below).
-cellpy = ["cellpy>=2.1.7"]
+# cellpy 2.1.7 brought rate tokens and rated checkup_readings
+# (jepegit/cellpy#1245 / #1246 / #1249); 2.2.0 adds add_soc(carry_across_tests=)
+# for cell-level files. Install without the extra still works; processing and
+# rated --reading-names need this cellpy.
+cellpy = ["cellpy>=2.2.0"]
 # User MCP v0 (Streamable HTTP thin client). Keep out of the default install so
 # BatBase hosts that only need the connector CLI stay memory-light.
 mcp = [
@@ -61,7 +61,7 @@ batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
 
 [dependency-groups]
 dev = [
-    "cellpy",
+    "cellpy>=2.2.0",
     "mcp>=2.0",
     "pytest",
     "typing-extensions>=4.16",
@@ -85,9 +85,3 @@ only-include = [
 minversion = "6.0"
 testpaths = ["tests"]
 addopts = "-v"
-
-# Dev-only: uv resolves the bare "cellpy" in [dependency-groups] from this
-# git rev. Does not enter wheel/sdist METADATA. Bump on purpose when testing
-# against a newer unreleased cellpy; remove once PyPI cellpy>=2.1.7 exists.
-[tool.uv.sources]
-cellpy = { git = "https://github.com/jepegit/cellpy", rev = "4c338949333d14ca0737dc745ae115fe090ab583" }

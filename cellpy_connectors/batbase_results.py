@@ -26,7 +26,9 @@ For each BatBase test id:
    (``cellpy_connectors.reading_names``).
 4. Add state-of-charge columns to the summary (`add_soc_columns`, cellpy
    ``add_soc``): ``soc_start`` / ``soc_end`` (%) and the Ah-balance columns,
-   from the test's nominal capacity. Skipped, never failed, when the test has
+   from the test's nominal capacity. A cell-level (``campaign``) file counts
+   one state of charge across all its tests (``carry_across_tests``). Skipped,
+   never failed, when the test has
    no nominal capacity or cellpy cannot add them (``soc`` in the result);
    ``CELLPY_CONNECTORS_SOC=off`` turns it off.
 5. When a ``.cellpy`` target is set, write that file atomically (callers
@@ -804,11 +806,20 @@ def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> None:
         raise
 
 
-def add_soc_columns(target: Any, get_kwargs: dict[str, Any], add: Callable[[Any, dict[str, Any]], None]) -> dict[str, Any]:
+def add_soc_columns(
+    target: Any,
+    get_kwargs: dict[str, Any],
+    add: Callable[[Any, dict[str, Any]], None],
+    *,
+    carry_across_tests: bool = False,
+) -> dict[str, Any]:
     """Run ``add(target, nominal)`` and say what happened; never raises.
 
-    ``target`` is a loaded cell or a built ``.cellpy`` path. The answer is the
-    result's ``soc``: ``{"added": True, "nominal": ...}`` or
+    ``target`` is a loaded cell or a built ``.cellpy`` path. With
+    ``carry_across_tests`` (a cell-level ``campaign`` file) cellpy counts one
+    Ah balance across all the file's tests instead of starting again at each
+    test (cellpy >= 2.2.0). The answer is the result's ``soc``:
+    ``{"added": True, "nominal": ..., "carry_across_tests": ...}`` or
     ``{"added": False, "reason": ...}``.
     """
     if not soc_enabled():
@@ -816,11 +827,13 @@ def add_soc_columns(target: Any, get_kwargs: dict[str, Any], add: Callable[[Any,
     nominal = soc_nominal(get_kwargs)
     if nominal is None:
         return {"added": False, "reason": "no nominal capacity"}
+    if carry_across_tests:
+        nominal = {**nominal, "carry_across_tests": True}
     try:
         add(target, nominal)
     except Exception as exc:
         return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
-    return {"added": True, "nominal": nominal["nom_cap"]}
+    return {"added": True, "nominal": nominal["nom_cap"], "carry_across_tests": carry_across_tests}
 
 
 V9_META_JSON = "meta.json"
@@ -1339,7 +1352,8 @@ def process_test(
     loaded cell, or on the streamed file with ``stamp``.
 
     State-of-charge columns (`add_soc_columns`) are added before the write:
-    ``add_soc_cell`` on a loaded cell, ``add_soc_file`` on a streamed file.
+    ``add_soc_cell`` on a loaded cell, ``add_soc_file`` on a streamed file. A
+    ``campaign`` build carries the state of charge across its tests.
 
     ``memory`` (default `MemoryPolicy.from_env`) is checked against the
     largest raw file: above ``stream_min_mib`` a single file is streamed too;
@@ -1481,7 +1495,9 @@ def process_test(
                         compact_test_ids=compact_ids,
                         external_id=metadata.external_id,
                     )
-                result.soc = add_soc_columns(built, get_kwargs, add_soc_file)
+                result.soc = add_soc_columns(
+                    built, get_kwargs, add_soc_file, carry_across_tests=mode == "campaign"
+                )
                 if spec is not None and spec.readings_tests:
                     slices = open_built_slices(built, spec.readings_tests, path_map)
                     owner_uris = spec.readings_tests.get(test_id)

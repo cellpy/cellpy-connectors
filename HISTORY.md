@@ -9,6 +9,12 @@
   without a nominal capacity, or one cellpy cannot add SoC to, is still
   processed; the per-test JSON says why under `soc`.
   `CELLPY_CONNECTORS_SOC=off` turns it off.
+* **SoC carried across a cell's tests**: a cell-level (campaign) `.cellpy`
+  counts one state of charge across all its tests
+  (`add_soc(carry_across_tests=True)`) instead of starting again at each
+  test; the per-test JSON says so under `soc`. Single-test files are
+  unchanged. Needs cellpy 2.2.0: the `[cellpy]` extra and the dev group now
+  ask for `cellpy>=2.2.0`, and the dev git pin of cellpy is gone.
 * **BatBase User MCP v0** (`cellpy-connectors[mcp]`, console script
   `batbase-mcp`): Streamable HTTP thin client over BatBase `/api/` with
   read-only tools, safety annotations, per-user Bearer tokens, and no cellpy

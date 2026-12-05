@@ -26,20 +26,20 @@ uv add cellpy-connectors
 ```
 
 Install cellpy as well for CLI plugins, metadata sources, and processing.
-The optional extra declares a floor for rated reading names (see below):
+The optional extra declares the cellpy that processing needs:
 
 ```bash
 pip install "cellpy-connectors[cellpy]"
 # equivalent:
-pip install cellpy-connectors "cellpy>=2.1.7"
+pip install cellpy-connectors "cellpy>=2.2.0"
 ```
 
-> **Note:** `cellpy>=2.1.7` is a **placeholder** for the next cellpy release
-> that includes [jepegit/cellpy#1249](https://github.com/jepegit/cellpy/pull/1249)
-> (`checkup_readings(rates=…)` / `cellpy.utils.rate_token`). Until that
-> version is on PyPI, installing the `[cellpy]` extra may fail to resolve;
-> install `cellpy-connectors` alone (or pin a git cellpy) and the package
-> still works. Rated `--reading-names` needs that cellpy (or newer).
+> **Note:** cellpy 2.1.7 brought rated reading names
+> ([jepegit/cellpy#1249](https://github.com/jepegit/cellpy/pull/1249),
+> `checkup_readings(rates=…)` / `cellpy.utils.rate_token`). cellpy 2.2.0
+> lets a cell-level file count one state of charge across its tests
+> (`add_soc(carry_across_tests=True)`). `cellpy-connectors` alone still
+> installs and imports without cellpy.
 
 ### Development checkout
 
@@ -219,8 +219,8 @@ explicit cycle and rename. Optional `--cycle-policy`, `--rate-tolerance`, and
 pass through; defaults leave cellpy's behaviour unchanged. `extract` returns
 the same readings as JSON without posting or needing a BatBase token.
 
-Rated names need a cellpy that includes #1249 (or the `[cellpy]` extra once
-`cellpy>=2.1.7` is on PyPI). Older cellpy installs get a clear error when
+Rated names need cellpy 2.1.7 or newer (the `[cellpy]` extra asks for
+2.2.0). Older cellpy installs get a clear error when
 `--reading-names` asks for rates.
 
 `--cellpy-targets` writes each loaded cell to a path BatBase chooses. The

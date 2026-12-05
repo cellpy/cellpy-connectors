@@ -323,15 +323,21 @@ def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
     )
 
     assert result.ok, result.error
-    assert result.soc == {"added": True, "nominal": "0.5 Ah"}
+    # A cell-level file counts one state of charge across its tests.
+    assert result.soc == {"added": True, "nominal": "0.5 Ah", "carry_across_tests": True}
     built = cellpy.get(str(target))
     summary = built.data.summary
     for name in ("soc_start", "soc_end", "ah_balance_start", "ah_balance_end"):
         assert name in summary.columns
+    # Each test starts where the one before ended (no reset to 0 Ah per test).
+    rows = summary.reset_index(drop=True)
+    assert rows["ah_balance_start"].iloc[1:].to_numpy() == pytest.approx(
+        rows["ah_balance_end"].iloc[:-1].to_numpy()
+    )
     oracle = _in_memory_campaign(
         raws, cycle_mode="full_cell", nominal_capacity="0.5 Ah", nom_cap_specifics="absolute"
     )
-    oracle.add_soc(nom_cap="0.5 Ah", nom_cap_specifics="absolute")
+    oracle.add_soc(nom_cap="0.5 Ah", nom_cap_specifics="absolute", carry_across_tests=True)
     expected = oracle.data.summary.reset_index(drop=True)
     pd.testing.assert_frame_equal(
         summary.reset_index(drop=True)[list(expected.columns)], expected, check_dtype=False

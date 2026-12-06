@@ -38,8 +38,10 @@ pip install cellpy-connectors "cellpy>=2.2.0"
 > ([jepegit/cellpy#1249](https://github.com/jepegit/cellpy/pull/1249),
 > `checkup_readings(rates=…)` / `cellpy.utils.rate_token`). cellpy 2.2.0
 > lets a cell-level file count one state of charge across its tests
-> (`add_soc(carry_across_tests=True)`). `cellpy-connectors` alone still
-> installs and imports without cellpy.
+> (`add_soc(carry_across_tests=True)`). The next cellpy release resets that
+> count at each C/20 checkup (`add_soc(reanchor=...)`,
+> `CELLPY_CONNECTORS_SOC_REANCHOR`); with cellpy 2.2.0, SoC is added without it.
+> `cellpy-connectors` alone still installs and imports without cellpy.
 
 ### Development checkout
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 * **State of charge on process**: `process` adds cellpy's `add_soc` summary
   columns (`soc_start`, `soc_end` in %, and the Ah-balance columns) to every
   `.cellpy` it writes, from the test's BatBase nominal capacity passed with its

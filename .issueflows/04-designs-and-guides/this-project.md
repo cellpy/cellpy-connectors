@@ -45,7 +45,7 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 ## Release & version bump
 
 - **Static version (uv):** `[project] version` lives in `pyproject.toml`
-  (currently `0.1.0`). Bump with `uv version --bump <level>` before the
+  (currently `0.2.0`). Bump with `uv version --bump <level>` before the
   release commit; keep `cellpy_connectors.__version__` in sync.
 - **HISTORY.md** records user-facing changes; GitHub Release notes copy from it.
 - **CI:** `.github/workflows/ci.yml` (pytest + `uv build` + `twine check`).
@@ -56,8 +56,8 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 - **Sdist:** hatch `[tool.hatch.build.targets.sdist] only-include` keeps
   `.cursor/`, `.issueflows/`, and `uv.lock` out of the published sdist.
 - **cellpy peer:** optional extra `cellpy-connectors[cellpy]` →
-  `cellpy>=2.1.7` (placeholder until that release is on PyPI). Dev git pin
-  stays under `[tool.uv.sources]` only.
+  `cellpy>=2.2.1` (first release with `add_soc(reanchor=)`); the dev group
+  asks for the same.
 
 ## Entry points
 

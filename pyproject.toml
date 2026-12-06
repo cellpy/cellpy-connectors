@@ -33,9 +33,10 @@ dependencies = [
 [project.optional-dependencies]
 # cellpy 2.1.7 brought rate tokens and rated checkup_readings
 # (jepegit/cellpy#1245 / #1246 / #1249); 2.2.0 adds add_soc(carry_across_tests=)
-# for cell-level files. Install without the extra still works; processing and
-# rated --reading-names need this cellpy.
-cellpy = ["cellpy>=2.2.0"]
+# for cell-level files; 2.2.1 adds add_soc(reanchor=) and reference performance
+# tests (jepegit/cellpy#888 / #1276). Install without the extra still works;
+# processing and rated --reading-names need this cellpy.
+cellpy = ["cellpy>=2.2.1"]
 # User MCP v0 (Streamable HTTP thin client). Keep out of the default install so
 # BatBase hosts that only need the connector CLI stay memory-light.
 mcp = [
@@ -61,7 +62,7 @@ batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
 
 [dependency-groups]
 dev = [
-    "cellpy>=2.2.0",
+    "cellpy>=2.2.1",
     "mcp>=2.0",
     "pytest",
     "typing-extensions>=4.16",

@@ -25,6 +25,9 @@
   `CELLPY_CONNECTORS_SOC_REANCHOR_OPTIONS` (cellpy's `reanchor_*` knobs as JSON)
   set it. The per-test JSON says what was used under `soc.reanchor`. A cellpy
   without `reanchor` (2.2.0) gets plain SoC, as before.
+* **cellpy 2.2.1**: the `[cellpy]` extra and the dev group ask for
+  `cellpy>=2.2.1`, the first release with `add_soc(reanchor=...)` and
+  reference performance tests, so a fresh install re-anchors SoC.
 * **BatBase User MCP v0** (`cellpy-connectors[mcp]`, console script
   `batbase-mcp`): Streamable HTTP thin client over BatBase `/api/` with
   read-only tools, safety annotations, per-user Bearer tokens, and no cellpy

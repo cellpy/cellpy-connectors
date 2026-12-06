@@ -324,7 +324,15 @@ def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
 
     assert result.ok, result.error
     # A cell-level file counts one state of charge across its tests.
-    assert result.soc == {"added": True, "nominal": "0.5 Ah", "carry_across_tests": True}
+    assert {k: result.soc[k] for k in ("added", "nominal", "carry_across_tests")} == {
+        "added": True,
+        "nominal": "0.5 Ah",
+        "carry_across_tests": True,
+    }
+    # Default re-anchoring at C/20 checkups: these raws have none, so the count is unchanged
+    # (and a cellpy without add_soc(reanchor=) falls back to plain SoC).
+    assert result.soc["reanchor"]["mode"] == "rpt"
+    assert result.soc["reanchor"].get("anchors", 0) == 0
     built = cellpy.get(str(target))
     summary = built.data.summary
     for name in ("soc_start", "soc_end", "ah_balance_start", "ah_balance_end"):

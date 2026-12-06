@@ -30,7 +30,11 @@ For each BatBase test id:
    one state of charge across all its tests (``carry_across_tests``). Skipped,
    never failed, when the test has
    no nominal capacity or cellpy cannot add them (``soc`` in the result);
-   ``CELLPY_CONNECTORS_SOC=off`` turns it off.
+   ``CELLPY_CONNECTORS_SOC=off`` turns it off. The count is reset at each
+   reference performance test (``CELLPY_CONNECTORS_SOC_REANCHOR``, default
+   ``rpt`` with a C/20 recipe, `soc_reanchor`) so it does not drift over a
+   long campaign. Without cellpy support, or when re-anchoring fails, the
+   columns are added without it and ``soc["reanchor"]`` says why.
 5. When a ``.cellpy`` target is set, write that file atomically (callers
    register it).
 6. POST the readings to ``api/test-observation/bulk/`` with a ``source``.
@@ -128,6 +132,47 @@ CHUNK_ROWS_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_ROWS"
 CHUNK_MIN_MIB_ENV_VAR = "CELLPY_CONNECTORS_CHUNK_MIN_MIB"
 PASSTHROUGH_ENV_VAR = "CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS"
 SOC_ENV_VAR = "CELLPY_CONNECTORS_SOC"
+#: ``rpt`` (default), ``deep_discharge``, ``full_charge`` or ``off``: where cellpy resets the
+#: coulomb count (``add_soc(reanchor=...)``, jepegit/cellpy#1276).
+SOC_REANCHOR_ENV_VAR = "CELLPY_CONNECTORS_SOC_REANCHOR"
+#: The RPT recipe for ``rpt``: a cellpy recipe name (``c20_25c``, or one from ``[rpt].definitions``)
+#: or a JSON recipe document. Unset: `DEFAULT_SOC_RPT`.
+SOC_RPT_ENV_VAR = "CELLPY_CONNECTORS_SOC_RPT"
+#: JSON object of extra ``add_soc`` re-anchor keywords (`SOC_REANCHOR_OPTIONS`).
+SOC_REANCHOR_OPTIONS_ENV_VAR = "CELLPY_CONNECTORS_SOC_REANCHOR_OPTIONS"
+SOC_REANCHOR_MODES = ("rpt", "deep_discharge", "full_charge")
+SOC_REANCHOR_OPTIONS = frozenset(
+    {
+        "reanchor_state",
+        "reanchor_fraction",
+        "reanchor_reference",
+        "reanchor_window",
+        "reanchor_min_gap",
+        "reanchor_rpt_role",
+    }
+)
+#: Slow C/20 charge and discharge, any temperature. cellpy's builtin ``c20_25c`` also filters on
+#: ``temperature_mean`` and raises when the summary has none (PEC campaign files do not).
+DEFAULT_SOC_RPT: dict[str, Any] = {
+    "schema": 1,
+    "name": "c20_any_temp",
+    "version": 1,
+    "rate_tolerance": 0.01,
+    "temperature": None,
+    "temperature_delta": 1.0,
+    "max_gap": 0,
+    "isolate_cycles": False,
+    "roles": [
+        {
+            "name": "capacity",
+            "charge_rate": "c20",
+            "discharge_rate": "c20",
+            "curves": True,
+            "required": True,
+            "variables": ["discharge_capacity", "charge_capacity", "ir_discharge", "ir_charge"],
+        }
+    ],
+}
 DEFAULT_STREAM_MIN_MIB = 256.0
 #: Peak RSS of one ``pec_csv`` ``cellpy.get`` is ~11.6x the file size (362 MiB -> ~4.2 GiB).
 DEFAULT_RSS_FACTOR = 12.0
@@ -761,8 +806,111 @@ def soc_nominal(get_kwargs: dict[str, Any]) -> dict[str, Any] | None:
     return {"nom_cap": nominal, "nom_cap_specifics": specifics}
 
 
-def _default_add_soc_cell(cell, nominal: dict[str, Any]) -> None:
+def soc_reanchor(env: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """The re-anchor settings from the environment, or ``None`` when off.
+
+    ``{"mode": ..., "rpt": <recipe name or document, rpt only>, "options": {...}}``.
+    Nothing here imports cellpy; `reanchor_kwargs` turns it into ``add_soc``
+    keywords. A value that cannot be read raises ``ValueError``.
+    """
+    source = os.environ if env is None else env
+    mode = (source.get(SOC_REANCHOR_ENV_VAR) or "").strip().lower() or "rpt"
+    if mode in ("off", "0", "false", "no", "none", "never"):
+        return None
+    if mode not in SOC_REANCHOR_MODES:
+        raise ValueError(f"{SOC_REANCHOR_ENV_VAR}={mode!r}: expected one of {', '.join(SOC_REANCHOR_MODES)} or off")
+    settings: dict[str, Any] = {"mode": mode}
+    if mode == "rpt":
+        text = (source.get(SOC_RPT_ENV_VAR) or "").strip()
+        if not text:
+            settings["rpt"] = DEFAULT_SOC_RPT
+        elif text.startswith("{"):
+            try:
+                document = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{SOC_RPT_ENV_VAR} is not valid JSON: {exc}") from exc
+            if not isinstance(document, dict):
+                raise ValueError(f"{SOC_RPT_ENV_VAR} must be a JSON object (an RPT recipe document)")
+            settings["rpt"] = document
+        else:
+            settings["rpt"] = text
+    text = (source.get(SOC_REANCHOR_OPTIONS_ENV_VAR) or "").strip()
+    if text:
+        try:
+            options = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{SOC_REANCHOR_OPTIONS_ENV_VAR} is not valid JSON: {exc}") from exc
+        if not isinstance(options, dict):
+            raise ValueError(f"{SOC_REANCHOR_OPTIONS_ENV_VAR} must be a JSON object")
+        unknown = sorted(set(options) - SOC_REANCHOR_OPTIONS)
+        if unknown:
+            raise ValueError(
+                f"{SOC_REANCHOR_OPTIONS_ENV_VAR}: unknown key(s) {unknown}; allowed: {sorted(SOC_REANCHOR_OPTIONS)}"
+            )
+        settings["options"] = options
+    return settings
+
+
+def reanchor_label(settings: dict[str, Any]) -> dict[str, Any]:
+    """JSON-safe description of `soc_reanchor` settings for the result."""
+    label: dict[str, Any] = {"mode": settings["mode"]}
+    rpt = settings.get("rpt")
+    if isinstance(rpt, dict):
+        label["rpt"] = rpt.get("name")
+    elif rpt is not None:
+        label["rpt"] = rpt
+    if settings.get("options"):
+        label["options"] = dict(settings["options"])
+    return label
+
+
+def reanchor_supported() -> bool:
+    """True when the installed cellpy's ``add_soc`` takes ``reanchor`` (after 2.2.0)."""
+    try:
+        from cellpy.readers.cellreader import CellpyCell
+    except Exception:
+        return False
+    try:
+        return "reanchor" in inspect.signature(CellpyCell.add_soc).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def reanchor_kwargs(settings: dict[str, Any]) -> dict[str, Any]:
+    """``add_soc`` keywords for `soc_reanchor` settings (imports cellpy for a recipe document)."""
+    mode = settings["mode"]
+    if mode != "rpt":
+        reanchor: Any = mode
+    elif isinstance(settings["rpt"], dict):
+        from cellpy.utils.rpt import ReferencePerformanceTest
+
+        reanchor = ReferencePerformanceTest.from_dict(settings["rpt"])
+    else:
+        reanchor = f"rpt:{settings['rpt']}"
+    return {"reanchor": reanchor, **settings.get("options", {})}
+
+
+REANCHOR_OFFSET_COLUMN = "ah_balance_reanchor_offset"
+
+
+def _reanchor_count(cell, kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """``{"anchors": n}`` from the summary's re-anchor offset column, if there is one.
+
+    Without ``reanchor`` in ``kwargs`` the column is dropped: a cellpy 2.2.0
+    ``add_soc`` keeps one left by an earlier run on a newer cellpy.
+    """
+    summary = getattr(getattr(cell, "data", None), "summary", None)
+    if summary is None or REANCHOR_OFFSET_COLUMN not in getattr(summary, "columns", ()):
+        return None
+    if "reanchor" not in kwargs:
+        cell.data.summary = summary.drop(columns=[REANCHOR_OFFSET_COLUMN])
+        return None
+    return {"anchors": int(summary[REANCHOR_OFFSET_COLUMN].notna().sum())}
+
+
+def _default_add_soc_cell(cell, nominal: dict[str, Any]) -> dict[str, Any] | None:
     cell.add_soc(**nominal)
+    return _reanchor_count(cell, nominal)
 
 
 def _summary_parquet_bytes(frame) -> bytes:
@@ -778,7 +926,7 @@ def _summary_parquet_bytes(frame) -> bytes:
     return buffer.getvalue()
 
 
-def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> None:
+def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> dict[str, Any] | None:
     """Add the SOC columns to a streamed v9 ``.cellpy`` in place.
 
     The file is opened without raw rows. Only ``summary.parquet`` is rewritten;
@@ -789,6 +937,7 @@ def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> None:
 
     cell = cellpy.get(str(path), load_raw=False)
     cell.add_soc(**nominal)
+    count = _reanchor_count(cell, nominal)
     summary = _summary_parquet_bytes(cell.data.summary)
     del cell
     rewritten = path.with_name(f".{path.stem}.soc{path.suffix}")
@@ -804,23 +953,33 @@ def _default_add_soc_file(path: Path, nominal: dict[str, Any]) -> None:
     except Exception:
         rewritten.unlink(missing_ok=True)
         raise
+    return count
 
 
 def add_soc_columns(
     target: Any,
     get_kwargs: dict[str, Any],
-    add: Callable[[Any, dict[str, Any]], None],
+    add: Callable[[Any, dict[str, Any]], dict[str, Any] | None],
     *,
     carry_across_tests: bool = False,
 ) -> dict[str, Any]:
-    """Run ``add(target, nominal)`` and say what happened; never raises.
+    """Run ``add(target, kwargs)`` and say what happened; never raises.
 
     ``target`` is a loaded cell or a built ``.cellpy`` path. With
     ``carry_across_tests`` (a cell-level ``campaign`` file) cellpy counts one
     Ah balance across all the file's tests instead of starting again at each
-    test (cellpy >= 2.2.0). The answer is the result's ``soc``:
-    ``{"added": True, "nominal": ..., "carry_across_tests": ...}`` or
-    ``{"added": False, "reason": ...}``.
+    test (cellpy >= 2.2.0).
+
+    Re-anchoring (`soc_reanchor`) resets the count at each reference
+    performance test, so it does not drift. It needs a cellpy whose
+    ``add_soc`` takes ``reanchor``. Without one, with unreadable settings, or
+    when cellpy fails with them, the columns are added without re-anchoring.
+    ``add`` may return ``{"anchors": n}``.
+
+    The answer is the result's ``soc``: ``{"added": True, "nominal": ...,
+    "carry_across_tests": ..., "reanchor": {"mode": ..., "used": ...}}`` or
+    ``{"added": False, "reason": ...}``. ``reanchor`` carries ``reason`` when
+    it was not used, ``anchors`` when cellpy reports them.
     """
     if not soc_enabled():
         return {"added": False, "reason": f"{SOC_ENV_VAR}=off"}
@@ -829,11 +988,45 @@ def add_soc_columns(
         return {"added": False, "reason": "no nominal capacity"}
     if carry_across_tests:
         nominal = {**nominal, "carry_across_tests": True}
+
+    note: dict[str, Any]
+    extra: dict[str, Any] = {}
     try:
-        add(target, nominal)
-    except Exception as exc:
-        return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
-    return {"added": True, "nominal": nominal["nom_cap"], "carry_across_tests": carry_across_tests}
+        settings = soc_reanchor()
+    except ValueError as exc:
+        settings = None
+        note = {"mode": "invalid", "used": False, "reason": str(exc)}
+    else:
+        note = {"mode": "off", "used": False} if settings is None else {**reanchor_label(settings), "used": False}
+    if settings is not None:
+        if not reanchor_supported():
+            note["reason"] = "this cellpy has no add_soc(reanchor=)"
+        else:
+            try:
+                extra = reanchor_kwargs(settings)
+            except Exception as exc:
+                note["reason"] = f"{type(exc).__name__}: {exc}"
+
+    info = None
+    if extra:
+        try:
+            info = add(target, {**nominal, **extra})
+            note["used"] = True
+        except Exception as exc:
+            note["reason"] = f"{type(exc).__name__}: {exc}"
+    if not note["used"]:
+        try:
+            info = add(target, nominal)
+        except Exception as exc:
+            return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
+    if note["used"] and isinstance(info, dict) and "anchors" in info:
+        note["anchors"] = info["anchors"]
+    return {
+        "added": True,
+        "nominal": nominal["nom_cap"],
+        "carry_across_tests": carry_across_tests,
+        "reanchor": note,
+    }
 
 
 V9_META_JSON = "meta.json"

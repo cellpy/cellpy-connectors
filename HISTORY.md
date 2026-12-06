@@ -15,6 +15,16 @@
   test; the per-test JSON says so under `soc`. Single-test files are
   unchanged. Needs cellpy 2.2.0: the `[cellpy]` extra and the dev group now
   ask for `cellpy>=2.2.0`, and the dev git pin of cellpy is gone.
+* **SoC re-anchored at checkups**: `process` asks cellpy to reset the
+  coulomb count at each reference performance test
+  (`add_soc(reanchor=...)`, jepegit/cellpy#1276), so a long campaign does not
+  drift (SK05A30027: empty level 6 % → 31 % before, ~4.5 % throughout after).
+  Default recipe: C/20 charge and discharge at any temperature.
+  `CELLPY_CONNECTORS_SOC_REANCHOR` (`rpt`, `deep_discharge`, `full_charge`,
+  `off`), `CELLPY_CONNECTORS_SOC_RPT` (a cellpy recipe name or JSON recipe) and
+  `CELLPY_CONNECTORS_SOC_REANCHOR_OPTIONS` (cellpy's `reanchor_*` knobs as JSON)
+  set it. The per-test JSON says what was used under `soc.reanchor`. A cellpy
+  without `reanchor` (2.2.0) gets plain SoC, as before.
 * **BatBase User MCP v0** (`cellpy-connectors[mcp]`, console script
   `batbase-mcp`): Streamable HTTP thin client over BatBase `/api/` with
   read-only tools, safety annotations, per-user Bearer tokens, and no cellpy

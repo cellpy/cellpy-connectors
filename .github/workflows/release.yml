@@ -43,14 +43,21 @@ jobs:
         run: uvx twine check dist/*
 
       - name: Install wheel in a clean venv and load entry points
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           uv venv /tmp/cc-verify
           uv pip install --python /tmp/cc-verify/bin/python dist/*.whl
           /tmp/cc-verify/bin/python - <<'PY'
-          import cellpy_connectors as m
-          from importlib.metadata import entry_points
+          import os
 
-          assert m.__version__ == "0.1.0", m.__version__
+          import cellpy_connectors as m
+          from importlib.metadata import entry_points, version
+
+          # The wheel, the package and the release tag (v<version>) must agree.
+          expected = os.environ["RELEASE_TAG"].removeprefix("v")
+          assert m.__version__ == expected, (m.__version__, expected)
+          assert version("cellpy-connectors") == expected, (version("cellpy-connectors"), expected)
           cli = list(entry_points(group="cellpy.cli_plugins"))
           meta = list(entry_points(group="cellpy.metadata_sources"))
           assert any(e.name == "connectors" for e in cli), cli

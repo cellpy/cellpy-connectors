@@ -31,16 +31,16 @@ The optional extra declares the cellpy that processing needs:
 ```bash
 pip install "cellpy-connectors[cellpy]"
 # equivalent:
-pip install cellpy-connectors "cellpy>=2.2.0"
+pip install cellpy-connectors "cellpy>=2.2.1"
 ```
 
 > **Note:** cellpy 2.1.7 brought rated reading names
 > ([jepegit/cellpy#1249](https://github.com/jepegit/cellpy/pull/1249),
 > `checkup_readings(rates=…)` / `cellpy.utils.rate_token`). cellpy 2.2.0
 > lets a cell-level file count one state of charge across its tests
-> (`add_soc(carry_across_tests=True)`). The next cellpy release resets that
-> count at each C/20 checkup (`add_soc(reanchor=...)`,
-> `CELLPY_CONNECTORS_SOC_REANCHOR`); with cellpy 2.2.0, SoC is added without it.
+> (`add_soc(carry_across_tests=True)`). cellpy 2.2.1 resets that count at
+> each C/20 checkup (`add_soc(reanchor=...)`, `CELLPY_CONNECTORS_SOC_REANCHOR`);
+> with an older cellpy, SoC is added without it.
 > `cellpy-connectors` alone still installs and imports without cellpy.
 
 ### Development checkout
@@ -222,7 +222,7 @@ pass through; defaults leave cellpy's behaviour unchanged. `extract` returns
 the same readings as JSON without posting or needing a BatBase token.
 
 Rated names need cellpy 2.1.7 or newer (the `[cellpy]` extra asks for
-2.2.0). Older cellpy installs get a clear error when
+2.2.1). Older cellpy installs get a clear error when
 `--reading-names` asks for rates.
 
 `--cellpy-targets` writes each loaded cell to a path BatBase chooses. The

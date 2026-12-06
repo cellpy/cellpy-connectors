@@ -865,7 +865,7 @@ def reanchor_label(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def reanchor_supported() -> bool:
-    """True when the installed cellpy's ``add_soc`` takes ``reanchor`` (after 2.2.0)."""
+    """True when the installed cellpy's ``add_soc`` takes ``reanchor`` (2.2.1 or newer)."""
     try:
         from cellpy.readers.cellreader import CellpyCell
     except Exception:

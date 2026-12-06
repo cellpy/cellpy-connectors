@@ -121,7 +121,7 @@ wheels = [
 
 [[package]]
 name = "cellpy"
-version = "2.2.0"
+version = "2.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cellpycore" },
@@ -155,9 +155,9 @@ dependencies = [
     { name = "xlrd" },
     { name = "xmltodict" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/f4/07572754480d1c929365c3cf42e4f8888115132e63c5038faec63d4262b0/cellpy-2.2.0.tar.gz", hash = "sha256:197d01b83c19937ec735ee47dc63c9c5b28c2a57773b4307bf06b4b281cc522a", size = 5136139, upload-time = "2026-12-05T21:46:16.015Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/f1/8a1aea970f972a243174ce43af00e279d988ec2b6466dce90603dda7efc9/cellpy-2.2.1.tar.gz", hash = "sha256:9090d9333914dacb4d3ec37625be420b29f9dff2594ec95c5de7a3401fa8498c", size = 5190214, upload-time = "2026-12-06T16:36:23.859Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/43/14746116b41f0fb819942437103b5de851df787a80f2330d4c1f7fbbc01d/cellpy-2.2.0-py3-none-any.whl", hash = "sha256:9d4bd0e71bc00209b5eb2fed1582689a3a97430bbb5cc52501302d4f0f3c0b5d", size = 730650, upload-time = "2026-12-05T21:46:14.301Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/7d/b606e61095f1a72039063a18f133e83bc2b4f48bd1f48333e644faecbe7e/cellpy-2.2.1-py3-none-any.whl", hash = "sha256:5656276f61ef4acbc298d1ffd8ce337f31686eb00d04cc9534ae45f77f485069", size = 762703, upload-time = "2026-12-06T16:36:21.36Z" },
 ]
 
 [[package]]
@@ -192,7 +192,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cellpy", marker = "extra == 'cellpy'", specifier = ">=2.2.0" },
+    { name = "cellpy", marker = "extra == 'cellpy'", specifier = ">=2.2.1" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0" },
     { name = "pydantic", specifier = ">=2.13.5" },
@@ -205,7 +205,7 @@ provides-extras = ["cellpy", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "cellpy", specifier = ">=2.2.0" },
+    { name = "cellpy", specifier = ">=2.2.1" },
     { name = "mcp", specifier = ">=2.0" },
     { name = "pytest" },
     { name = "typing-extensions", specifier = ">=4.16" },

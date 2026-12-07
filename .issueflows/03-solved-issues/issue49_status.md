@@ -1,8 +1,8 @@
 # Status — Issue #49: Connector extension point
 
-- [ ] Done
+- [x] Done
 
-Plan accepted (same-origin check: yes; BatBase CLI in `batbase_cli.py`: yes). Implementation complete; waiting for `/iflow-close`.
+Plan accepted (same-origin check: yes; BatBase CLI in `batbase_cli.py`: yes). Implemented and closed via `/iflow-close` (PR to `main`, `Closes #49`).
 
 ## What's done
 
@@ -26,4 +26,4 @@ Plan accepted (same-origin check: yes; BatBase CLI in `batbase_cli.py`: yes). Im
 
 ## Remaining work
 
-- `/iflow-close`: changelog trailers, PR, merge.
+- None for #49. Next in the connector order: #45 → #43 → #44 → #46 (#47 independent).

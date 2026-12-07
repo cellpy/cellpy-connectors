@@ -323,21 +323,23 @@ def batbase_extract(
             )
             raise typer.Exit(code=2)
 
+    is_cellpy = path.suffix.lower() == ".cellpy" or path.name.endswith(".cellpy")
+    if not is_cellpy and not instrument:
+        typer.echo("--instrument is required for raw files", err=True)
+        raise typer.Exit(code=2)
+
     try:
-        if path.suffix.lower() == ".cellpy" or path.name.endswith(".cellpy"):
+        if is_cellpy:
             cell = default_open_built(path)
         else:
             import cellpy
 
-            if not instrument:
-                typer.echo("--instrument is required for raw files", err=True)
-                raise typer.Exit(code=2)
             cell = cellpy.get(str(path), instrument=instrument)
         readings = extract_checkup_readings(cell, rules=rules, names=names, options=options)
     except ReadingNamesError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    except Exception as exc:  # CLI surface: report any failure, exit 1 (also catches the Exit(2) above; #46 notes)
+    except Exception as exc:  # CLI surface: report any failure, exit 1
         typer.echo(f"{type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 

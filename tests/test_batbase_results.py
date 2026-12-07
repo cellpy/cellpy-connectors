@@ -18,10 +18,11 @@ from cellpy_connectors.batbase_results import (
     local_path,
     parse_cellpy_targets,
     parse_path_map,
-    process_test,
     raw_files,
     readings_payload,
 )
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from tests._process import process_test
 
 
 @dataclass(frozen=True)
@@ -168,14 +169,10 @@ def test_cli_process_reports_each_test_and_fails_if_one_failed(monkeypatch, tmp_
     (tmp_path / "a.csv").write_text("x")
     client = FakeClient({7: _row(_file(str(tmp_path / "a.csv"))), 8: _row()})
     monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
-    # process_test binds its loader at definition time; wrap the function the CLI imports.
-    import cellpy_connectors.batbase.processing as results
-
-    original = results.process_test
+    monkeypatch.setattr(batbase_cli, "_backend", lambda: DefaultCellpyBackend(load=lambda paths, loader: "cell"))
     monkeypatch.setattr(
-        results,
-        "process_test",
-        lambda *a, **k: original(*a, load=lambda paths, loader: "cell", extract=lambda c: [FakeReading("ocv", 3.5, "V")], **k),
+        "cellpy_connectors.batbase.processing.reading_extract",
+        lambda names, test_id, options: lambda c: [FakeReading("ocv", 3.5, "V")],
     )
 
     outcome = CliRunner().invoke(cli.app, ["batbase", "process", "7", "8", "--json", "--path-map", ""])
@@ -409,19 +406,14 @@ def test_cli_targets_from_stdin_and_effective_loader(monkeypatch, tmp_path):
     }
     client = FakeClient({7: _row(row)})
     monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
-    import cellpy_connectors.batbase.processing as results
-
-    original = results.process_test
     monkeypatch.setattr(
-        results,
-        "process_test",
-        lambda *a, **k: original(
-            *a,
-            load=lambda paths, loader: "cell",
-            extract=lambda cell: [FakeReading("ocv", 1, "V")],
-            save=_save_bytes(b"from-cli"),
-            **k,
-        ),
+        batbase_cli,
+        "_backend",
+        lambda: DefaultCellpyBackend(load=lambda paths, loader: "cell", save=_save_bytes(b"from-cli")),
+    )
+    monkeypatch.setattr(
+        "cellpy_connectors.batbase.processing.reading_extract",
+        lambda names, test_id, options: lambda cell: [FakeReading("ocv", 1, "V")],
     )
     outcome = CliRunner().invoke(
         cli.app,
@@ -908,7 +900,7 @@ def test_streamed_readings_tests_posts_owner_and_companions(tmp_path):
         append=streaming.append,
         open_built_slices=fake_slices,
         extract=fake_extract,
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
     )
     assert result.ok, result.error
     assert result.cellpy.written is True
@@ -976,7 +968,7 @@ def test_owner_post_failure_still_posts_companion_readings(tmp_path):
         append=streaming.append,
         open_built_slices=lambda p, rt, pm: {10: "s10", 11: "s11"},
         extract=lambda c: [FakeReading("capacity", 40.0, "Ah", 1, c)],
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
     )
     assert not result.ok
     assert "owner post rejected" in result.error
@@ -1020,7 +1012,7 @@ def test_companion_extract_failure_does_not_fail_owner_or_other_companions(tmp_p
         append=streaming.append,
         open_built_slices=lambda p, rt, pm: {10: "s10", 11: "s11", 12: "s12"},
         extract=flaky_extract,
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
     )
     assert result.ok, result.error
     assert result.cellpy.written is True
@@ -1058,7 +1050,7 @@ def test_unmatched_readings_tests_report_errors(tmp_path):
         append=streaming.append,
         open_built_slices=lambda p, rt, pm: {10: "s10", 11: None},
         extract=lambda c: [FakeReading("capacity", 40.0, "Ah", 1, c)],
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
     )
     assert result.ok, result.error
     assert target.is_file()
@@ -1085,7 +1077,7 @@ def test_unmatched_readings_tests_report_errors(tmp_path):
         append=streaming.append,
         open_built_slices=lambda p, rt, pm: {10: None, 11: "s11"},
         extract=lambda c: [FakeReading("capacity", 40.0, "Ah", 1, c)],
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
     )
     assert not result2.ok
     assert "none of its raw files matched" in result2.error

@@ -8,7 +8,6 @@ import pytest
 from typer.testing import CliRunner
 
 from cellpy_connectors import cli
-from cellpy_connectors.batbase import processing as batbase_processing
 from cellpy_connectors.batbase_results import (
     DEFAULT_CHUNK_MIN_MIB,
     DEFAULT_CHUNK_ROWS,
@@ -16,8 +15,9 @@ from cellpy_connectors.batbase_results import (
     DEFAULT_STREAM_MIN_MIB,
     CellpyTargetSpec,
     MemoryPolicy,
-    process_test,
 )
+from cellpy_connectors.processing import pipeline
+from tests._process import process_test
 
 
 class Client:
@@ -76,7 +76,7 @@ def _process(tmp_path, raws, memory, loader="pec_csv", **kwargs):
         save=lambda cell, path: path.write_text("in-memory"),
         build=kwargs.pop("build", build_writes_pid),
         open_built=open_built,
-        stamp=lambda p, m: None,
+        stamp=lambda p, m, **kw: None,
         memory=memory,
         **kwargs,
     )
@@ -221,7 +221,7 @@ def test_big_pec_file_is_streamed_in_chunks(tmp_path):
 
 
 def test_cellpy_without_chunk_rows_reads_the_file_whole(tmp_path, monkeypatch):
-    monkeypatch.setattr(batbase_processing, "streaming_chunks", lambda: False)
+    monkeypatch.setattr(pipeline, "streaming_chunks", lambda: False)
     raw = _raw(tmp_path, size=2 * 1024 * 1024)
     seen = {}
     memory = MemoryPolicy(stream_min_mib=None, chunk_rows=1000, chunk_min_mib=2)

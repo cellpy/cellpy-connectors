@@ -1,0 +1,447 @@
+"""Process one test with cellpy: the connector-neutral pipeline (`process_test`).
+
+A connector describes a test and receives its readings through a
+`ProcessingSource`; every cellpy call goes through a `CellpyBackend`
+(`DefaultCellpyBackend` for the real ones). For each test:
+
+1. **Describe:** the source gives the raw-file URIs, the cellpy loader and
+   the cell metadata (`TestJob`). The URIs are mapped to local paths
+   (``path_map``; see `parse_path_map`), and their sizes go to the result.
+2. **Plan:** one raw file is loaded in memory with ``cellpy.get``. Several raw
+   files, one raw file at or above ``CELLPY_CONNECTORS_STREAM_MIN_MIB``
+   (`MemoryPolicy`), and every cell-level create / rebuild / append
+   (`plan_ingest`, #20) are streamed with ``cellpy.readers.streaming`` instead,
+   which writes the ``.cellpy`` file without holding the merged raw data in
+   memory (jepegit/cellpy#1234). A ``pec_csv`` file at or above
+   ``CELLPY_CONNECTORS_CHUNK_MIN_MIB`` is also read in row chunks; above
+   ``CELLPY_CONNECTORS_ISOLATE_MIN_MIB`` the build runs in a child process.
+   The cell metadata (cycle mode, mass, area, nominal capacity) goes to the
+   load or build, so CE and C-rates use the right basis.
+3. **Load or stream:** a loaded cell gets the metadata set on it; a streamed
+   file gets it stamped into ``meta.json``. State-of-charge columns are added
+   (`add_soc_columns`); a cell-level (``campaign``) file counts one state of
+   charge across all its tests.
+4. **Readings:** ``extract`` picks the readings (default
+   ``cellpy.utils.readings.checkup_readings``). A cell-level file with
+   ``readings_tests`` is sliced per test: the owner test's readings, plus one
+   companion result for each other test in the file.
+5. **Write:** with a target, the file is written atomically. A failed write is
+   reported and nothing is posted. A dry run writes nothing.
+6. **Post:** the source receives each test's readings. A failed owner post is
+   reported; the companions are still posted.
+
+Errors: ``ConnectorAuthError`` is raised (every other test would fail the same
+way). Any other failure is reported in the test's `ProcessResult` and never
+raised, so one bad file does not stop a batch. `_attempt` is that boundary.
+
+cellpy is imported lazily (by the backend), so this package does not depend
+on it at runtime.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from functools import partial
+from pathlib import Path
+from typing import Any, Protocol
+
+from cellpy_connectors.errors import ConnectorAuthError, ProcessingError
+from cellpy_connectors.processing.backend import CellpyBackend
+from cellpy_connectors.processing.cellmeta import CellMetadata, apply_cell_meta
+from cellpy_connectors.processing.files import (
+    CellpyWriteInfo,
+    ensure_inside,
+    file_stamp,
+    streaming_chunks,
+    write_cellpy,
+)
+from cellpy_connectors.processing.ingest import (
+    CellpyTargetSpec,
+    IngestInfo,
+    ingest_raws,
+    scratch_dir,
+    stream_ingest,
+    streamed_mode,
+)
+from cellpy_connectors.processing.memory import MIB, MemoryPolicy
+from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
+from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
+from cellpy_connectors.processing.slices import compact_ids_for_uris
+from cellpy_connectors.processing.soc import SocReport, add_soc_columns
+
+# -- what a connector provides ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class TestJob:
+    """What a connector says about one test.
+
+    ``uris`` are the test's raw files in order; ``loader`` the cellpy
+    instrument that reads them (``None`` when the connector has none).
+    ``raw_files_hint`` is appended to the "has no raw files" error (e.g. where
+    to add them); ``loader_field`` names the connector's loader setting in the
+    "no loader" error.
+    """
+
+    __test__ = False  # not a pytest test class
+
+    test_id: int
+    uris: tuple[str, ...]
+    loader: str | None
+    metadata: CellMetadata = field(default_factory=CellMetadata)
+    raw_files_hint: str = ""
+    loader_field: str = "loader"
+
+
+class ProcessingSource(Protocol):
+    """The connector side of `process_test`.
+
+    - ``describe_test(test_id)``: the test's raw files, loader and metadata.
+    - ``readings_payload(test_id, readings)``: the connector's JSON for
+      cellpy readings (``name``, ``value``, ``unit``, ``cycle``, ``note``); it
+      is the result's ``readings`` and what ``post_readings`` receives.
+    - ``post_readings(test_id, payload)``: store the readings; the answer is
+      the result's ``answer``. Not called for a dry run.
+    """
+
+    def describe_test(self, test_id: int) -> TestJob: ...
+
+    def readings_payload(self, test_id: int, readings: Sequence[Any]) -> list[dict[str, Any]]: ...
+
+    def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> Any: ...
+
+
+@dataclass(frozen=True)
+class ProcessSettings:
+    """Settings shared by every test of one run."""
+
+    path_map: list[tuple[str, str]] = field(default_factory=list)
+    dry_run: bool = False
+    cellpy_root: Path | None = None
+    memory: MemoryPolicy = field(default_factory=MemoryPolicy)
+
+    @classmethod
+    def from_env(cls, *, dry_run: bool = False, cellpy_root: Path | None = None) -> ProcessSettings:
+        """Path map from ``CELLPY_BATBASE_PATH_MAP`` and the memory policy from the environment."""
+        return cls(
+            path_map=parse_path_map(os.environ.get(PATH_MAP_ENV_VAR)),
+            dry_run=dry_run,
+            cellpy_root=cellpy_root,
+            memory=MemoryPolicy.from_env(),
+        )
+
+
+# -- the result ---------------------------------------------------------------
+
+
+@dataclass
+class ProcessResult:
+    """What happened to one test."""
+
+    test_id: int
+    files: list[str] = field(default_factory=list)
+    loader: str | None = None
+    readings: list[dict[str, Any]] = field(default_factory=list)
+    answer: Any = None
+    error: str | None = None
+    raw_inputs: list[dict[str, Any]] = field(default_factory=list)
+    cellpy: CellpyWriteInfo | None = None
+    companion_results: list[ProcessResult] = field(default_factory=list)
+    largest_raw_mib: float | None = None
+    total_raw_mib: float | None = None
+    estimated_peak_rss_mib: float | None = None
+    ingest: IngestInfo | None = None
+    soc: SocReport | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "test_id": self.test_id,
+            "ok": self.ok,
+            "files": self.files,
+            "loader": self.loader,
+            "readings": self.readings,
+            "answer": self.answer,
+            "error": self.error,
+            "raw_inputs": self.raw_inputs,
+            "cellpy": self.cellpy.as_dict() if self.cellpy is not None else None,
+            "largest_raw_mib": self.largest_raw_mib,
+            "total_raw_mib": self.total_raw_mib,
+            "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
+            "ingest": self.ingest.as_dict() if self.ingest is not None else None,
+            "soc": self.soc.as_dict() if self.soc is not None else None,
+        }
+
+
+# -- the pipeline ---------------------------------------------------------------
+
+
+def process_test(
+    source: ProcessingSource,
+    backend: CellpyBackend,
+    test_id: int,
+    *,
+    target: CellpyTargetSpec | None = None,
+    extract: Callable[[Any], Any] | None = None,
+    settings: ProcessSettings | None = None,
+) -> ProcessResult:
+    """Process one test with cellpy and hand its readings to ``source``.
+
+    ``target`` says where to write the ``.cellpy`` file and how to ingest it
+    (cell-level create / append / rebuild, `CellpyTargetSpec`); without one
+    nothing is written. ``extract`` picks the readings from a cell (default:
+    ``checkup_readings`` with `ReadingOptions.from_env`). ``settings`` default
+    to `ProcessSettings.from_env`. Never raises for a problem with this test
+    (the result carries ``error``); auth errors are raised.
+    """
+    run = _Run(
+        source=source,
+        backend=backend,
+        test_id=test_id,
+        spec=target,
+        extract=extract or bound_extract(rules=None, names=None, options=ReadingOptions.from_env()),
+        settings=settings or ProcessSettings.from_env(),
+        result=ProcessResult(test_id=test_id),
+    )
+    _, error = _attempt(partial(_ingest_and_read, run))
+    if error is not None:
+        run.result.companion_results.clear()
+        run.result.error = error
+        return run.result
+    if not run.settings.dry_run:
+        _post_all(run)
+    return run.result
+
+
+def _attempt[T](step: Callable[[], T]) -> tuple[T | None, str | None]:
+    """Run ``step``; return ``(value, None)`` or ``(None, "Type: message")``. Auth errors are raised."""
+    try:
+        return step(), None
+    except ConnectorAuthError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - one test's failure is reported in its result, never raised
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+@dataclass
+class _Run:
+    """One test's inputs and its result, passed between the steps."""
+
+    source: ProcessingSource
+    backend: CellpyBackend
+    test_id: int
+    spec: CellpyTargetSpec | None
+    extract: Callable[[Any], Any]
+    settings: ProcessSettings
+    result: ProcessResult
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """How this test's raw files become a cell."""
+
+    job: TestJob
+    loader: str
+    paths: list[Path]
+    mode: str | None
+    isolated: bool
+    chunk_rows: int | None
+    get_kwargs: dict[str, Any]
+    destination: Path | None
+
+
+def _ingest_and_read(run: _Run) -> None:
+    plan = _plan(run, *_describe(run))
+    if plan.mode is None:
+        _in_memory(run, plan)
+    else:
+        _streamed(run, plan)
+
+
+def _describe(run: _Run) -> tuple[TestJob, str, list[Path], float, int | None]:
+    """Ask the source; check the raw files; record their sizes. Returns the job, loader, paths, sizes."""
+    result, spec, path_map = run.result, run.spec, run.settings.path_map
+    job = run.source.describe_test(run.test_id)
+    result.files, result.loader = list(job.uris), job.loader
+    # Cell-level create/rebuild may load sibling-test raws from ``manifest``;
+    # append may load sibling ``delta`` URIs (#23). Legacy / no-mode still
+    # needs the owner test's own raw files.
+    using_external_raws = spec is not None and (
+        (spec.mode in ("create", "rebuild") and bool(spec.manifest_uris))
+        or (spec.mode == "append" and bool(spec.delta_uris))
+    )
+    if not job.uris and not using_external_raws:
+        raise ProcessingError(f"Test {run.test_id} has no raw files{job.raw_files_hint}.")
+    if not job.loader:
+        raise ProcessingError(
+            f"Test {run.test_id}: its raw files have no {job.loader_field} (e.g. pec_csv, arbin_res, neware_nda)."
+        )
+    owner_paths = [local_path(uri, path_map) for uri in job.uris]
+    if job.uris and not using_external_raws:
+        missing = [str(p) for p in owner_paths if not p.exists()]
+        if missing:
+            raise ProcessingError(f"Test {run.test_id}: file(s) not found here: {', '.join(missing)}")
+    load_uris, load_paths = ingest_raws(owner_uris=list(job.uris), owner_paths=owner_paths, spec=spec, path_map=path_map)
+    result.raw_inputs = [
+        {"uri": uri, "size": size, "mtime": mtime}
+        for uri, path in zip(load_uris, load_paths, strict=True)
+        for size, mtime in [file_stamp(path)]
+    ]
+    largest_mib, chunk_rows = _record_sizes(result, run.settings.memory, job.loader)
+    return job, job.loader, load_paths, largest_mib, chunk_rows
+
+
+def _plan(run: _Run, job: TestJob, loader: str, paths: list[Path], largest_mib: float, chunk_rows: int | None) -> _Plan:
+    """Choose in-memory or streamed ingest and the target path; record ``ingest``."""
+    spec, settings, memory = run.spec, run.settings, run.settings.memory
+    if spec is not None and spec.mode == "skip":
+        raise ProcessingError(f"Test {run.test_id}: ingest mode skip with nothing to write.")
+    destination = None
+    if spec is not None:
+        destination = local_path(spec.target, settings.path_map)
+        if settings.cellpy_root is not None:
+            destination = ensure_inside(destination, settings.cellpy_root)
+    isolated = memory.isolates(largest_mib)
+    forced = isolated or memory.streams(largest_mib) or chunk_rows is not None
+    mode = streamed_mode(spec, paths)
+    if mode is None and forced:
+        mode = streamed_mode(spec, paths, force=True)
+    else:
+        forced = False
+    get_kwargs = {**job.metadata.get_kwargs, **memory.loader_kwargs(loader)}
+    run.result.ingest = IngestInfo(
+        path="get" if mode is None else "stream",
+        mode=mode,
+        forced_stream=forced,
+        isolated=isolated,
+        chunk_rows=chunk_rows,
+        passthrough_columns=get_kwargs.get("passthrough_columns"),
+    )
+    return _Plan(job, loader, paths, mode, isolated, chunk_rows, get_kwargs, destination)
+
+
+def _in_memory(run: _Run, plan: _Plan) -> None:
+    """``cellpy.get`` one raw file, read it, add SoC, write it."""
+    result, backend, metadata = run.result, run.backend, plan.job.metadata
+    cell = backend.load(plan.paths, plan.loader, **plan.get_kwargs)
+    apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
+    result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
+    result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell)
+    if run.spec is not None and plan.destination is not None:
+        _record_target(result, run.spec, plan.destination)
+        if not run.settings.dry_run:
+            write_cellpy(cell, plan.destination, backend.save)
+            _record_written(result, plan.destination)
+
+
+def _streamed(run: _Run, plan: _Plan) -> None:
+    """Build the file in a scratch folder, stamp it, add SoC, read it, move it onto the target."""
+    result, backend, spec, settings = run.result, run.backend, run.spec, run.settings
+    assert plan.mode is not None, "only called for a streamed ingest"
+    with scratch_dir(plan.destination, settings.dry_run) as scratch:
+        built = scratch / "build.cellpy"
+        stream_ingest(
+            plan.paths,
+            plan.loader,
+            built,
+            mode=plan.mode,
+            spec=spec,
+            path_map=settings.path_map,
+            build=backend.build,
+            append=backend.append,
+            get_kwargs=plan.get_kwargs if plan.chunk_rows is None else {**plan.get_kwargs, "chunk_rows": plan.chunk_rows},
+            run=backend.run_isolated if plan.isolated else None,
+        )
+        _stamp(run, plan.job.metadata, built)
+        result.soc = add_soc_columns(
+            built, plan.get_kwargs, backend.add_soc_file, carry_across_tests=plan.mode == "campaign"
+        )
+        _streamed_readings(run, plan.loader, built)
+        if spec is not None and plan.destination is not None:
+            _record_target(result, spec, plan.destination)
+            if not settings.dry_run:
+                os.replace(built, plan.destination)
+                _record_written(result, plan.destination)
+
+
+def _stamp(run: _Run, metadata: CellMetadata, built: Path) -> None:
+    """Stamp the metadata into a streamed file; only into the owner's tests of a cell-level file."""
+    if not (metadata.meta or metadata.external_id):
+        return
+    spec = run.spec
+    owner_uris = spec.readings_tests.get(run.test_id) if spec is not None and spec.readings_tests else None
+    compact_ids = compact_ids_for_uris(built, owner_uris, run.settings.path_map) if owner_uris is not None else None
+    run.backend.stamp(
+        built,
+        metadata.meta,
+        compact_test_ids=compact_ids,
+        external_id=metadata.external_id,
+        external_source=metadata.external_source,
+    )
+
+
+def _streamed_readings(run: _Run, loader: str, built: Path) -> None:
+    """The owner's readings, and one companion result per other test of a sliced cell-level file."""
+    result, spec, source = run.result, run.spec, run.source
+    if spec is None or not spec.readings_tests:
+        result.readings = source.readings_payload(run.test_id, run.extract(run.backend.open_built(built)))
+        return
+    slices = run.backend.open_built_slices(built, spec.readings_tests, run.settings.path_map)
+    owner_slice = slices.get(run.test_id)
+    if spec.readings_tests.get(run.test_id) and owner_slice is None:
+        raise ProcessingError(f"Test {run.test_id}: none of its raw files matched the built .cellpy file.")
+    result.readings = source.readings_payload(run.test_id, run.extract(owner_slice)) if owner_slice is not None else []
+    for exp_id, exp_uris in spec.readings_tests.items():
+        if exp_id != run.test_id:
+            result.companion_results.append(_companion(run, loader, exp_id, exp_uris, slices.get(exp_id)))
+
+
+def _companion(run: _Run, loader: str, exp_id: int, exp_uris: tuple[str, ...], piece: Any) -> ProcessResult:
+    """One other test in a cell-level file; its failure is its own."""
+    comp = ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader)
+    if exp_uris and piece is None:
+        comp.error = f"Test {exp_id}: none of its raw files matched the built .cellpy file."
+    elif piece is not None:
+        readings, error = _attempt(lambda: run.source.readings_payload(exp_id, run.extract(piece)))
+        if error is not None:
+            comp.error = error
+        else:
+            comp.readings = readings or []
+    return comp
+
+
+def _post_all(run: _Run) -> None:
+    """Post the owner's readings, then each companion's; a failed post is that result's error."""
+    result = run.result
+    if result.readings:
+        result.answer, result.error = _attempt(partial(run.source.post_readings, run.test_id, result.readings))
+    for comp in result.companion_results:
+        if comp.error or not comp.readings:
+            continue
+        comp.answer, comp.error = _attempt(partial(run.source.post_readings, comp.test_id, comp.readings))
+
+
+def _record_sizes(result: ProcessResult, policy: MemoryPolicy, loader: str | None) -> tuple[float, int | None]:
+    """Set the size fields of ``result``; return the largest raw MiB and this ingest's ``chunk_rows``."""
+    sizes = [int(item["size"]) for item in result.raw_inputs]
+    largest = max(sizes, default=0) / MIB
+    chunk_rows = policy.chunks(loader, largest) if streaming_chunks() else None
+    core_only = policy.loader_kwargs(loader).get("passthrough_columns") == []
+    result.largest_raw_mib = round(largest, 1)
+    result.total_raw_mib = round(sum(sizes) / MIB, 1)
+    result.estimated_peak_rss_mib = round(policy.peak_mib(largest, chunk_rows, core_only), 1)
+    return largest, chunk_rows
+
+
+def _record_target(result: ProcessResult, spec: CellpyTargetSpec, destination: Path) -> None:
+    result.cellpy = CellpyWriteInfo(target=spec.target, path=str(destination))
+
+
+def _record_written(result: ProcessResult, destination: Path) -> None:
+    assert result.cellpy is not None, "_record_target runs first"
+    result.cellpy = result.cellpy.stamped(destination)

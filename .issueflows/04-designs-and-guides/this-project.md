@@ -11,7 +11,9 @@ and its cellpy `MetadataSource` adapter (`cellpy_connectors.batbase.source`).
 Layout (#45): core modules at the top level (`errors`, `client`,
 `credentials`, `registry`, `cli`); connector-neutral cellpy processing in
 `cellpy_connectors/processing/` (never imports a connector; `tests/test_layers.py`);
-all BatBase code in `cellpy_connectors/batbase/`. The old paths
+all BatBase code in `cellpy_connectors/batbase/`. Processing is a
+connector-neutral pipeline (`processing/pipeline.py`, #44); BatBase plugs in
+as `BatBaseProcessingSource`. The old paths
 (`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
 `batbase_mcp`) are thin re-export modules.
 

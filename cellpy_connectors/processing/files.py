@@ -156,6 +156,7 @@ def stamp_meta_document(
     *,
     compact_test_ids: set[int] | None = None,
     external_id: str | None = None,
+    external_source: str | None = None,
 ) -> None:
     """Set ``meta`` in a v9 ``meta.json`` document, in place.
 
@@ -167,7 +168,7 @@ def stamp_meta_document(
     ``compact_test_ids`` when that set is given, so a cell-level create that
     owns only some raws does not overwrite sibling tests' ``uuid`` /
     ``cell_name``. Shared keys still land on every block. ``external_id``
-    writes ``external_links["batbase"]``.
+    with ``external_source`` writes ``external_links[external_source]``.
     """
     tests_doc = document.get("tests") or {}
     all_tests = [test for test in tests_doc.values() if isinstance(test, dict)]
@@ -190,12 +191,12 @@ def stamp_meta_document(
 
     _apply([document.get("cell")] + [test.get("cell") for test in all_tests] + all_tests, shared)
     _apply([test.get("cell") for test in identity_tests] + identity_tests, identity)
-    if external_id is not None:
+    if external_id is not None and external_source is not None:
         links = document.setdefault("external_links", {})
         if not isinstance(links, dict):
             links = {}
             document["external_links"] = links
-        links["batbase"] = {"source_name": "batbase", "external_id": str(external_id)}
+        links[external_source] = {"source_name": external_source, "external_id": str(external_id)}
 
 
 def default_stamp(
@@ -204,6 +205,7 @@ def default_stamp(
     *,
     compact_test_ids: set[int] | None = None,
     external_id: str | None = None,
+    external_source: str | None = None,
 ) -> None:
     """Set ``meta`` on a streamed v9 ``.cellpy`` in place.
 
@@ -223,6 +225,7 @@ def default_stamp(
                         meta,
                         compact_test_ids=compact_test_ids,
                         external_id=external_id,
+                        external_source=external_source,
                     )
                     target.writestr(info, json.dumps(document, indent=2))
                     continue
@@ -255,18 +258,3 @@ def default_open_built(path: Path):
         tail = table.slice(table.num_rows - 1).to_pandas()
     cell.data.raw = tail.reindex(columns=columns)
     return cell
-
-
-def call_stamp(
-    stamp: Callable[..., None],
-    path: Path,
-    meta: dict[str, Any],
-    *,
-    compact_test_ids: set[int] | None = None,
-    external_id: str | None = None,
-) -> None:
-    """Call ``stamp`` with optional identity kwargs; fall back for simple fakes."""
-    try:
-        stamp(path, meta, compact_test_ids=compact_test_ids, external_id=external_id)
-    except TypeError:
-        stamp(path, meta)

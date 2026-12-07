@@ -30,6 +30,7 @@ consumer and must not reimplement them.
 | URL scope | requests outside `base_url` are refused, so auth headers never go to another host |
 | Env vars | `CELLPY_<NAME>_…` per connector |
 | Layers | core at the top level; `processing/` connector-neutral, never imports `batbase/` (or the old BatBase paths); one subpackage per connector, `batbase/` for BatBase. Dependencies point one way: connector → processing → core (#45) |
+| Processing | `processing.pipeline.process_test(source, backend, test_id, *, target, extract, settings)`: a connector implements `ProcessingSource` (`describe_test` → `TestJob`, `readings_payload`, `post_readings`); cellpy calls go through `CellpyBackend` (`DefaultCellpyBackend`). One error boundary (`_attempt`): `ConnectorAuthError` raised, everything else is the test's `error` (#44) |
 | Payload types | frozen dataclasses (not pydantic) for structured results and inputs, each with `as_dict()` when it is printed; JSON contracts pinned as text, not as dicts (#43) |
 | Private names | a name used by another module is public in the module that owns it; no `from … import _name` inside the package (#45) |
 | Old paths | `batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`, `batbase_mcp` re-export the public names (and `batbase_results._meta`, used by the BatBase repo's `cellpy_reference_check.py`) |
@@ -65,8 +66,13 @@ fails with a message that names the env var.
   (typed in #43).
 - Re-export every old name, private ones included — not chosen: the old
   paths keep the public API plus the one private name used outside this repo.
-- Known leftovers for #44: `apply_cell_meta` and `stamp_meta_document` still
-  write the external link under the fixed key `"batbase"`, and
-  `processing/read.py` builds BatBase's `--files` row layout
-  (`_batbase_table`). Moved as they were; making them connector parameters is
-  a behaviour change.
+- Known leftover: `processing/read.py` builds BatBase's `--files` row layout
+  (`_batbase_table`). It serves `read`, not processing; moved as it was. The
+  external-link key is now `CellMetadata.external_source` (#44).
+- `process_test` keeping a BatBase-shaped signature with injectable callables
+  (before #44) — replaced: 22 parameters, BatBase calls inside the engine. A
+  BatBase compatibility wrapper was not kept; its only callers were tests, the
+  CLI, one tool and the README.
+- Two-method source (`describe_test`, `post_readings`) — not chosen: the
+  readings payload is the connector's format and a dry run needs it without
+  posting, so the source also has `readings_payload`.

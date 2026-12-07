@@ -66,10 +66,11 @@ from cellpy_connectors.processing.ingest import (
     streamed_mode,
 )
 from cellpy_connectors.processing.memory import MIB, MemoryPolicy
-from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
+from cellpy_connectors.processing.paths import local_path
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
+from cellpy_connectors.processing.settings import ProcessingSettings
 from cellpy_connectors.processing.slices import compact_ids_for_uris
-from cellpy_connectors.processing.soc import SocReport, add_soc_columns
+from cellpy_connectors.processing.soc import SocReport, SocSettings, add_soc_columns
 
 # -- what a connector provides ----------------------------------------------
 
@@ -115,21 +116,37 @@ class ProcessingSource(Protocol):
 
 @dataclass(frozen=True)
 class ProcessSettings:
-    """Settings shared by every test of one run."""
+    """Settings shared by every test of one run.
+
+    ``path_map`` maps stored URIs to local folders (the connector supplies
+    it); ``memory``, ``reading`` and ``soc`` are the processing settings
+    (`ProcessingSettings`). The defaults are what an empty environment gives.
+    """
 
     path_map: list[tuple[str, str]] = field(default_factory=list)
     dry_run: bool = False
     cellpy_root: Path | None = None
     memory: MemoryPolicy = field(default_factory=MemoryPolicy)
+    reading: ReadingOptions = field(default_factory=ReadingOptions)
+    soc: SocSettings = field(default_factory=SocSettings)
 
     @classmethod
-    def from_env(cls, *, dry_run: bool = False, cellpy_root: Path | None = None) -> ProcessSettings:
-        """Path map from ``CELLPY_BATBASE_PATH_MAP`` and the memory policy from the environment."""
+    def from_env(
+        cls,
+        *,
+        path_map: list[tuple[str, str]] | None = None,
+        dry_run: bool = False,
+        cellpy_root: Path | None = None,
+    ) -> ProcessSettings:
+        """The ``CELLPY_CONNECTORS_*`` settings from the environment (`ProcessingSettings.from_env`)."""
+        processing = ProcessingSettings.from_env()
         return cls(
-            path_map=parse_path_map(os.environ.get(PATH_MAP_ENV_VAR)),
+            path_map=list(path_map or []),
             dry_run=dry_run,
             cellpy_root=cellpy_root,
-            memory=MemoryPolicy.from_env(),
+            memory=processing.memory,
+            reading=processing.reading,
+            soc=processing.soc,
         )
 
 
@@ -195,17 +212,18 @@ def process_test(
     ``target`` says where to write the ``.cellpy`` file and how to ingest it
     (cell-level create / append / rebuild, `CellpyTargetSpec`); without one
     nothing is written. ``extract`` picks the readings from a cell (default:
-    ``checkup_readings`` with `ReadingOptions.from_env`). ``settings`` default
-    to `ProcessSettings.from_env`. Never raises for a problem with this test
+    ``checkup_readings`` with ``settings.reading``). ``settings`` default to
+    `ProcessSettings.from_env`. Never raises for a problem with this test
     (the result carries ``error``); auth errors are raised.
     """
+    settings = settings or ProcessSettings.from_env()
     run = _Run(
         source=source,
         backend=backend,
         test_id=test_id,
         spec=target,
-        extract=extract or bound_extract(rules=None, names=None, options=ReadingOptions.from_env()),
-        settings=settings or ProcessSettings.from_env(),
+        extract=extract or bound_extract(rules=None, names=None, options=settings.reading),
+        settings=settings,
         result=ProcessResult(test_id=test_id),
     )
     _, error = _attempt(partial(_ingest_and_read, run))
@@ -331,7 +349,7 @@ def _in_memory(run: _Run, plan: _Plan) -> None:
     cell = backend.load(plan.paths, plan.loader, **plan.get_kwargs)
     apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
     result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
-    result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell)
+    result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell, soc=run.settings.soc)
     if run.spec is not None and plan.destination is not None:
         _record_target(result, run.spec, plan.destination)
         if not run.settings.dry_run:
@@ -359,7 +377,11 @@ def _streamed(run: _Run, plan: _Plan) -> None:
         )
         _stamp(run, plan.job.metadata, built)
         result.soc = add_soc_columns(
-            built, plan.get_kwargs, backend.add_soc_file, carry_across_tests=plan.mode == "campaign"
+            built,
+            plan.get_kwargs,
+            backend.add_soc_file,
+            soc=settings.soc,
+            carry_across_tests=plan.mode == "campaign",
         )
         _streamed_readings(run, plan.loader, built)
         if spec is not None and plan.destination is not None:

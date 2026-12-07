@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from cellpy_connectors.batbase.client import BatBaseClient
+from cellpy_connectors.batbase.settings import MCP_TOKEN_ENV_VAR, BatBaseSettings
 from cellpy_connectors.errors import ConnectorError
 
 logger = logging.getLogger("cellpy_connectors.batbase_mcp")
 
-TOKEN_ENV = "BATBASE_MCP_TOKEN"
+TOKEN_ENV = MCP_TOKEN_ENV_VAR
 PAGE_SIZE_MAX = 50
 SUMMARY_MAX_ROWS = 50
 RATE_LIMIT_PER_MINUTE = 60
@@ -62,7 +62,7 @@ def resolve_bearer(headers: Mapping[str, str] | None) -> str | None:
             token = raw[7:].strip()
             if token:
                 return token
-    return os.environ.get(TOKEN_ENV) or os.environ.get("CELLPY_BATBASE_TOKEN") or None
+    return BatBaseSettings.from_env().mcp_token
 
 
 def client_for(

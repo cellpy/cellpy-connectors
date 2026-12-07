@@ -54,6 +54,7 @@ from cellpy_connectors.processing.read_options import (
     parse_max_rows,
     parse_series,
 )
+from cellpy_connectors.processing.settings import soc_enabled, soc_reanchor
 from cellpy_connectors.processing.soc import (
     DEFAULT_SOC_RPT,
     REANCHOR_OFFSET_COLUMN,
@@ -70,9 +71,7 @@ from cellpy_connectors.processing.soc import (
     reanchor_kwargs,
     reanchor_label,
     reanchor_supported,
-    soc_enabled,
     soc_nominal,
-    soc_reanchor,
 )
 
 __all__ = [

@@ -88,6 +88,39 @@ keyring (CI, HPC), set the connector's environment variables instead.
 Resolution order for every secret is: explicit argument, environment
 variable, OS keyring. Secrets are never read from a config file.
 
+### Environment variables
+
+Each owner reads its own variables in one place:
+`cellpy_connectors.processing.settings` (`ProcessingSettings`) and
+`cellpy_connectors.batbase.settings` (`BatBaseSettings`). Commands read them
+once at start. "Off" is `off`, `none` or `never` (any case); on/off flags
+also take `0`, `false` and `no`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| **Processing** (any connector) | | |
+| `CELLPY_CONNECTORS_STREAM_MIN_MIB` | 256 | Stream a single raw file at or above this many MiB; blank / off = only multi-file and cell-level ingests stream |
+| `CELLPY_CONNECTORS_ISOLATE_MIN_MIB` | off | Build in a child process at or above this many MiB |
+| `CELLPY_CONNECTORS_RSS_FACTOR` | 12 | Peak RSS estimate as a multiple of the largest raw file |
+| `CELLPY_CONNECTORS_CHUNK_ROWS` | 200000 | `pec_csv`: rows per chunk when chunking; blank / off = never |
+| `CELLPY_CONNECTORS_CHUNK_MIN_MIB` | 256 | `pec_csv`: chunk files at or above this many MiB; blank / off = never |
+| `CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS` | all | `pec_csv`: extra raw columns to keep; `none` = core columns only, or a comma list |
+| `CELLPY_CONNECTORS_CYCLE_POLICY` | cellpy's | Check-up cycle choice (`complete` / `balanced`) |
+| `CELLPY_CONNECTORS_RATE_TOLERANCE` | cellpy's | Absolute C-rate slack for rated readings; blank / off / `default` = cellpy's |
+| `CELLPY_CONNECTORS_BALANCE_TOLERANCE` | cellpy's | Tolerance for the balanced policy; blank / off / `default` = cellpy's |
+| `CELLPY_CONNECTORS_SOC` | on | Add state-of-charge columns; off / 0 / false / no turns it off |
+| `CELLPY_CONNECTORS_SOC_REANCHOR` | `rpt` | Reset the SoC count at each `rpt` / `deep_discharge` / `full_charge`; off turns it off |
+| `CELLPY_CONNECTORS_SOC_RPT` | C/20 recipe | `rpt` recipe name, or a JSON recipe document |
+| `CELLPY_CONNECTORS_SOC_REANCHOR_OPTIONS` | none | JSON object of extra `add_soc` re-anchor keywords |
+| **BatBase** | | |
+| `CELLPY_BATBASE_URL` | `http://localhost:8000` | BatBase host |
+| `CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET` | keyring | OAuth2 client credentials (secrets: argument, then environment, then keyring) |
+| `CELLPY_BATBASE_TOKEN` | none | Bearer token issued elsewhere; used as is, no client credentials |
+| `CELLPY_BATBASE_PATH_MAP` | none | Stored URI prefix to local folder, `prefix=/path;…` (`--path-map` wins) |
+| **BatBase MCP server** | | |
+| `BATBASE_MCP_HOST` / `BATBASE_MCP_PORT` / `BATBASE_MCP_PATH` | `127.0.0.1` / `8100` / `/mcp` | Where `batbase-mcp` listens |
+| `BATBASE_MCP_TOKEN` | `CELLPY_BATBASE_TOKEN` | Fallback bearer token when a request has none |
+
 ## BatBase
 
 BatBase (IFE's cell-testing metadata database) exposes a DRF API under `/api/`

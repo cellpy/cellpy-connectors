@@ -11,8 +11,6 @@ package does not copy the grammar. cellpy is imported lazily.
 from __future__ import annotations
 
 import inspect
-import math
-import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -62,37 +60,12 @@ class ReadingOptions:
     """Optional knobs passed through to ``checkup_readings``.
 
     ``None`` means "leave cellpy's default" (unchanged behaviour when unset).
+    Read from the environment by `cellpy_connectors.processing.settings`.
     """
 
     cycle_policy: str | None = None
     rate_tolerance: float | None = None
     balance_tolerance: float | None = None
-
-    @classmethod
-    def from_env(cls, environ: dict[str, str] | None = None) -> ReadingOptions:
-        env = os.environ if environ is None else environ
-        policy = env.get(CYCLE_POLICY_ENV_VAR)
-        if policy is not None:
-            policy = policy.strip() or None
-        return cls(
-            cycle_policy=policy,
-            rate_tolerance=_optional_float(env.get(RATE_TOLERANCE_ENV_VAR), RATE_TOLERANCE_ENV_VAR),
-            balance_tolerance=_optional_float(
-                env.get(BALANCE_TOLERANCE_ENV_VAR), BALANCE_TOLERANCE_ENV_VAR
-            ),
-        )
-
-
-def _optional_float(text: str | None, name: str) -> float | None:
-    if text is None or text.strip() == "" or text.strip().lower() in ("off", "none", "default"):
-        return None
-    try:
-        value = float(text)
-    except ValueError:
-        raise ValueError(f"{name} must be a number, got {text!r}.") from None
-    if math.isnan(value) or value < 0:
-        raise ValueError(f"{name} must be >= 0, got {text!r}.")
-    return value
 
 
 def import_rate_token():

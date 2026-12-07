@@ -17,6 +17,7 @@ from cellpy_connectors.batbase_results import (
     MemoryPolicy,
 )
 from cellpy_connectors.processing import pipeline
+from cellpy_connectors.processing.settings import memory_policy
 from tests._process import process_test
 
 
@@ -84,8 +85,8 @@ def _process(tmp_path, raws, memory, loader="pec_csv", **kwargs):
 
 
 def test_policy_from_env_defaults_off_and_errors():
-    assert MemoryPolicy.from_env({}) == MemoryPolicy(DEFAULT_STREAM_MIN_MIB, None, DEFAULT_RSS_FACTOR)
-    policy = MemoryPolicy.from_env(
+    assert memory_policy({}) == MemoryPolicy(DEFAULT_STREAM_MIN_MIB, None, DEFAULT_RSS_FACTOR)
+    policy = memory_policy(
         {
             "CELLPY_CONNECTORS_STREAM_MIN_MIB": "off",
             "CELLPY_CONNECTORS_ISOLATE_MIN_MIB": "512",
@@ -96,19 +97,19 @@ def test_policy_from_env_defaults_off_and_errors():
     assert not policy.streams(10_000)
     assert policy.isolates(512) and not policy.isolates(511.9)
     with pytest.raises(ValueError, match="CELLPY_CONNECTORS_STREAM_MIN_MIB"):
-        MemoryPolicy.from_env({"CELLPY_CONNECTORS_STREAM_MIN_MIB": "big"})
+        memory_policy({"CELLPY_CONNECTORS_STREAM_MIN_MIB": "big"})
     with pytest.raises(ValueError, match=">= 0"):
-        MemoryPolicy.from_env({"CELLPY_CONNECTORS_ISOLATE_MIN_MIB": "-1"})
+        memory_policy({"CELLPY_CONNECTORS_ISOLATE_MIN_MIB": "-1"})
 
 
 def test_policy_from_env_reads_chunk_and_passthrough_knobs():
-    default = MemoryPolicy.from_env({})
+    default = memory_policy({})
     assert (default.chunk_rows, default.chunk_min_mib, default.passthrough_columns) == (
         DEFAULT_CHUNK_ROWS,
         DEFAULT_CHUNK_MIN_MIB,
         None,
     )
-    policy = MemoryPolicy.from_env(
+    policy = memory_policy(
         {
             "CELLPY_CONNECTORS_CHUNK_ROWS": "50_000",
             "CELLPY_CONNECTORS_CHUNK_MIN_MIB": "100",
@@ -116,16 +117,16 @@ def test_policy_from_env_reads_chunk_and_passthrough_knobs():
         }
     )
     assert (policy.chunk_rows, policy.chunk_min_mib, policy.passthrough_columns) == (50_000, 100.0, ())
-    assert MemoryPolicy.from_env({"CELLPY_CONNECTORS_CHUNK_ROWS": "off"}).chunk_rows is None
-    assert MemoryPolicy.from_env({"CELLPY_CONNECTORS_CHUNK_MIN_MIB": "off"}).chunk_min_mib is None
+    assert memory_policy({"CELLPY_CONNECTORS_CHUNK_ROWS": "off"}).chunk_rows is None
+    assert memory_policy({"CELLPY_CONNECTORS_CHUNK_MIN_MIB": "off"}).chunk_min_mib is None
     for text in ("", "all", " ALL "):
-        assert MemoryPolicy.from_env({"CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS": text}).passthrough_columns is None
-    names = MemoryPolicy.from_env({"CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS": "temp_degc, Station Temperature (degC),"})
+        assert memory_policy({"CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS": text}).passthrough_columns is None
+    names = memory_policy({"CELLPY_CONNECTORS_PASSTHROUGH_COLUMNS": "temp_degc, Station Temperature (degC),"})
     assert names.passthrough_columns == ("temp_degc", "Station Temperature (degC)")
     with pytest.raises(ValueError, match="CELLPY_CONNECTORS_CHUNK_ROWS must be a whole number"):
-        MemoryPolicy.from_env({"CELLPY_CONNECTORS_CHUNK_ROWS": "2e5"})
+        memory_policy({"CELLPY_CONNECTORS_CHUNK_ROWS": "2e5"})
     with pytest.raises(ValueError, match=">= 1"):
-        MemoryPolicy.from_env({"CELLPY_CONNECTORS_CHUNK_ROWS": "0"})
+        memory_policy({"CELLPY_CONNECTORS_CHUNK_ROWS": "0"})
 
 
 def test_chunks_only_pec_csv_at_or_above_the_threshold():

@@ -21,3 +21,7 @@ class ConnectorCredentialsError(ConnectorError):
 
 class ConnectorAuthError(ConnectorError):
     """A secret was sent and the server rejected it."""
+
+
+class ProcessingError(ConnectorError):
+    """A test could not be processed (no raw files, no loader, file missing, ...)."""

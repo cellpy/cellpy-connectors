@@ -30,7 +30,7 @@ SCRIPT = """
 import json, resource, time, warnings
 warnings.simplefilter("ignore")
 import logging; logging.disable(logging.CRITICAL)
-from cellpy_connectors.batbase_results import process_test
+from cellpy_connectors.batbase.processing import process_test
 
 class Client:
     def get(self, endpoint, **params):

@@ -55,15 +55,15 @@ Changelog = "https://github.com/cellpy/cellpy-connectors/blob/main/HISTORY.md"
 connectors = "cellpy_connectors.cli:app"
 
 [project.entry-points."cellpy.metadata_sources"]
-batbase = "cellpy_connectors.batbase_source:BatBaseMetadataSource"
+batbase = "cellpy_connectors.batbase.source:BatBaseMetadataSource"
 
 # Connectors: credentials for `configure` and an optional CLI sub-app
 # (cellpy_connectors.registry). Other packages add connectors the same way.
 [project.entry-points."cellpy_connectors.connectors"]
-batbase = "cellpy_connectors.batbase:SPEC"
+batbase = "cellpy_connectors.batbase.client:SPEC"
 
 [project.scripts]
-batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
+batbase-mcp = "cellpy_connectors.batbase.mcp.__main__:main"
 
 [dependency-groups]
 dev = [

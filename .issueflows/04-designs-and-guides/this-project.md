@@ -6,7 +6,14 @@ Plugin package that adds connector commands under the `cellpy` CLI (entry-point
 group `cellpy.cli_plugins`). Ships `ping`, a credential resolver, `ApiClientBase`,
 `cellpy connectors configure <name>`, the BatBase connector
 (`cellpy_connectors.batbase.BatBaseClient`, `cellpy connectors batbase check|get`)
-and its cellpy `MetadataSource` adapter (`cellpy_connectors.batbase_source`).
+and its cellpy `MetadataSource` adapter (`cellpy_connectors.batbase.source`).
+
+Layout (#45): core modules at the top level (`errors`, `client`,
+`credentials`, `registry`, `cli`); connector-neutral cellpy processing in
+`cellpy_connectors/processing/` (never imports a connector; `tests/test_layers.py`);
+all BatBase code in `cellpy_connectors/batbase/`. The old paths
+(`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
+`batbase_mcp`) are thin re-export modules.
 
 ## Stack / runtime
 
@@ -40,7 +47,7 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 - Conventional Commits; squash-merge on GitHub
 - `cellpy` is not a runtime dependency of this package
 - One top-level CLI slot: entry-point name `connectors`. `ping`,
-  `configure` and each connector's sub-app (BatBase: `batbase_cli.py`)
+  `configure` and each connector's sub-app (BatBase: `batbase/cli.py`)
   share the Typer `app` built by `cellpy_connectors.cli.build_app()`
 - Connectors register a `ConnectorSpec` through the
   `cellpy_connectors.connectors` entry-point group (BatBase included);
@@ -87,7 +94,7 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 - `cellpy.metadata_sources` entry point `batbase` → `BatBaseMetadataSource`
   (#2). Read only; no `SupportsMetadataPush`. Journal annotations (mass, area,
   …) await ife-bat/batbase#473 on the API; the mapping already reads them.
-- `cellpy` is still not a runtime dependency: `batbase_source` imports cellpy
+- `cellpy` is still not a runtime dependency: `batbase.source` imports cellpy
   lazily inside `fetch`/`_record`; `journal_row_to_meta` and `journal_row_files`
   are cellpy-free. File pointers (`MetaRecord.files`) need cellpy >= 2.1.5.post7
   (jepegit/cellpy#1119). Older releases that predate `metadata_sources` are

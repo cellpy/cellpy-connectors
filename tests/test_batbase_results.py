@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from cellpy_connectors import batbase_cli, cli
+from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
+from cellpy_connectors.batbase import cli as batbase_cli
 from cellpy_connectors.batbase_results import (
     CellpyTargetSpec,
     ProcessingError,
@@ -168,7 +169,7 @@ def test_cli_process_reports_each_test_and_fails_if_one_failed(monkeypatch, tmp_
     client = FakeClient({7: _row(_file(str(tmp_path / "a.csv"))), 8: _row()})
     monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
     # process_test binds its loader at definition time; wrap the function the CLI imports.
-    import cellpy_connectors.batbase_results as results
+    import cellpy_connectors.batbase.processing as results
 
     original = results.process_test
     monkeypatch.setattr(
@@ -408,7 +409,7 @@ def test_cli_targets_from_stdin_and_effective_loader(monkeypatch, tmp_path):
     }
     client = FakeClient({7: _row(row)})
     monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
-    import cellpy_connectors.batbase_results as results
+    import cellpy_connectors.batbase.processing as results
 
     original = results.process_test
     monkeypatch.setattr(
@@ -1107,7 +1108,7 @@ def _commercial_row(raw, **extra):
 
 
 def test_soc_is_added_with_the_nominal_capacity_and_its_unit(tmp_path, monkeypatch):
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: False)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: False)
     raw = tmp_path / "a.csv"
     raw.write_bytes(b"raw")
     calls = []
@@ -1272,7 +1273,7 @@ def test_soc_reanchor_refuses_what_it_cannot_read(env, message):
 def test_reanchor_is_passed_to_add_with_its_options(monkeypatch):
     from cellpy_connectors.batbase_results import add_soc_columns
 
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: True)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: True)
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC_REANCHOR", "deep_discharge")
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC_REANCHOR_OPTIONS", '{"reanchor_reference": "previous"}')
     calls = []
@@ -1296,7 +1297,7 @@ def test_reanchor_is_passed_to_add_with_its_options(monkeypatch):
 def test_a_named_rpt_recipe_goes_to_cellpy_by_name(monkeypatch):
     from cellpy_connectors.batbase_results import add_soc_columns
 
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: True)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: True)
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC_RPT", "lab_45c")
     calls = []
     answer = add_soc_columns("cell", _NOMINAL, lambda target, kwargs: calls.append(kwargs), carry_across_tests=True)
@@ -1308,7 +1309,7 @@ def test_a_named_rpt_recipe_goes_to_cellpy_by_name(monkeypatch):
 def test_a_failed_reanchor_still_adds_plain_soc(monkeypatch):
     from cellpy_connectors.batbase_results import add_soc_columns
 
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: True)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: True)
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC_RPT", "c20_25c")
     calls = []
 
@@ -1328,7 +1329,7 @@ def test_a_failed_reanchor_still_adds_plain_soc(monkeypatch):
 def test_an_old_cellpy_gets_plain_soc(monkeypatch):
     from cellpy_connectors.batbase_results import add_soc_columns
 
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: False)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: False)
     calls = []
     answer = add_soc_columns("cell", _NOMINAL, lambda target, kwargs: calls.append(kwargs), carry_across_tests=True)
 
@@ -1352,7 +1353,7 @@ def test_unreadable_reanchor_settings_still_add_plain_soc(monkeypatch):
 def test_soc_is_not_added_when_plain_soc_fails_too(monkeypatch):
     from cellpy_connectors.batbase_results import add_soc_columns
 
-    monkeypatch.setattr("cellpy_connectors.batbase_results.reanchor_supported", lambda: True)
+    monkeypatch.setattr("cellpy_connectors.processing.soc.reanchor_supported", lambda: True)
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC_REANCHOR", "deep_discharge")
 
     def add(target, kwargs):
@@ -1379,7 +1380,7 @@ def test_the_default_writer_counts_anchors_and_drops_a_stale_offset_column():
 
     import pandas as pd
 
-    from cellpy_connectors.batbase_results import _default_add_soc_cell
+    from cellpy_connectors.processing.soc import default_add_soc_cell
 
     class Cell:
         def __init__(self):
@@ -1393,9 +1394,9 @@ def test_the_default_writer_counts_anchors_and_drops_a_stale_offset_column():
             )
 
     cell = Cell()
-    assert _default_add_soc_cell(cell, {"nom_cap": "1 Ah", "reanchor": "deep_discharge"}) == {"anchors": 2}
+    assert default_add_soc_cell(cell, {"nom_cap": "1 Ah", "reanchor": "deep_discharge"}) == {"anchors": 2}
     assert "ah_balance_reanchor_offset" in cell.data.summary.columns
 
     cell = Cell()
-    assert _default_add_soc_cell(cell, {"nom_cap": "1 Ah"}) is None
+    assert default_add_soc_cell(cell, {"nom_cap": "1 Ah"}) is None
     assert list(cell.data.summary.columns) == ["soc_end"]

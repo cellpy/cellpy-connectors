@@ -1,0 +1,111 @@
+"""Small helpers for cellpy frames: JSON values, columns, cycles, units."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+
+def is_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        # NaN and pandas NaT are the only values unequal to themselves; no pandas import needed.
+        return value != value  # noqa: PLR0124
+    except Exception:  # noqa: BLE001 - exotic objects may refuse comparison
+        return False
+
+
+def json_scalar(value: Any) -> Any:
+    if is_missing(value):
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return value
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        text = isoformat()
+        return text[:-6] + "Z" if text.endswith("+00:00") else text
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if not math.isfinite(number):
+        return None
+    if type(value).__name__.startswith("int"):
+        return int(number)
+    return number
+
+
+def has_column(frame, name: str) -> bool:
+    return name in list(getattr(frame, "columns", []))
+
+
+def column_values(frame, name: str) -> list[Any]:
+    return [json_scalar(value) for value in frame[name]]
+
+
+def _cycle_column(frame, what: str) -> str | None:
+    """Name of the cycle column in ``frame``, if any.
+
+    cellpy v9 summaries store 1-based cycles in ``cycle_num`` and use a 0-based
+    ``RangeIndex`` (#22). Prefer ``cycle_num``, then ``cycle_index`` (older
+    files), then ``cycle``. Steps usually name the column ``cycle``.
+    """
+    names = ("cycle_num", "cycle_index", "cycle") if what == "summary" else ("cycle", "cycle_index", "cycle_num")
+    for name in names:
+        if has_column(frame, name):
+            return name
+    return None
+
+
+def cycle_numbers(frame, what: str) -> list[Any]:
+    name = _cycle_column(frame, what)
+    if name is not None:
+        return column_values(frame, name)
+    index = getattr(frame, "index", None)
+    if index is None:
+        return []
+    return [json_scalar(value) for value in index]
+
+
+def cycle_source(frame, what: str) -> str:
+    """Reported ``source`` for the cycle series (actual column, or index fallback)."""
+    return _cycle_column(frame, what) or "index"
+
+
+def cell_unit(cell, kind: str) -> str | None:
+    units = getattr(cell, "cellpy_units", None)
+    if units is None:
+        return None
+    charge = getattr(units, "charge", None)
+    if kind == "charge":
+        return charge
+    if kind == "gravimetric":
+        specific = getattr(units, "specific_gravimetric", None)
+        return f"{charge}/{specific}" if charge and specific else None
+    if kind == "areal":
+        specific = getattr(units, "specific_areal", None)
+        return f"{charge}/{specific}" if charge and specific else None
+    return None
+
+
+def positive_attr(cell, *names: str) -> bool:
+    data = getattr(cell, "data", None)
+    for obj in (cell, data):
+        if obj is None:
+            continue
+        for name in names:
+            value = getattr(obj, name, None)
+            if value is None or is_missing(value):
+                continue
+            try:
+                return float(value) > 0
+            except (TypeError, ValueError):
+                return False
+    return False

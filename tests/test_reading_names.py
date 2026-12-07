@@ -108,7 +108,7 @@ def test_default_extract_unchanged_without_rules():
     class Cell:
         pass
 
-    import cellpy_connectors.reading_names as rn
+    import cellpy_connectors.processing.readings as rn
 
     original = rn._import_checkup
 
@@ -134,7 +134,7 @@ def test_extract_name_list_calls_rates(monkeypatch):
     class Cell:
         pass
 
-    import cellpy_connectors.reading_names as rn
+    import cellpy_connectors.processing.readings as rn
 
     original = rn._import_checkup
 

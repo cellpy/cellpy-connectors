@@ -1,0 +1,238 @@
+"""Write, load, build, stamp and reopen ``.cellpy`` files.
+
+Default implementations for the cellpy calls a processing pipeline injects:
+``cellpy.get`` load / save, the streaming builders (``build_cellpy_file``,
+``append_to_cellpy_file``; jepegit/cellpy#1234), stamping metadata into a v9
+file's ``meta.json``, and reopening a built file without its raw data.
+cellpy is imported lazily.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import os
+import shutil
+import zipfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any
+
+from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.cellmeta import IDENTITY_META_KEYS
+
+
+def _utc_stamp(timestamp: float) -> str:
+    moment = datetime.fromtimestamp(timestamp, UTC).replace(microsecond=0)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def file_stamp(path: Path) -> tuple[int, str]:
+    stat = path.stat()
+    return stat.st_size, _utc_stamp(stat.st_mtime)
+
+
+def distribution_version(name: str) -> str | None:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return None
+
+
+def producer() -> str:
+    cellpy_version = distribution_version("cellpy") or "unknown"
+    ours = distribution_version("cellpy-connectors") or "unknown"
+    return f"cellpy {cellpy_version}; cellpy-connectors {ours}"
+
+
+def ensure_inside(target: Path, root: Path) -> Path:
+    resolved = target.expanduser().resolve()
+    root_resolved = root.expanduser().resolve()
+    if not resolved.is_relative_to(root_resolved):
+        raise ProcessingError(f"target {resolved} is outside {root_resolved}")
+    return resolved
+
+
+def write_cellpy(cell, target: Path, save: Callable[[Any, Path], None]) -> None:
+    """Write ``cell`` via a same-folder partial file, then replace ``target``.
+
+    On failure the partial file is removed and an existing target is left as it was.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.parent / f".{target.stem}.{os.getpid()}.partial.cellpy"
+    try:
+        save(cell, partial)
+        os.replace(partial, target)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def default_save(cell, path: Path) -> None:
+    cell.save(path, overwrite=True)
+
+
+def default_load(paths: list[Path], loader: str, **get_kwargs):
+    import cellpy
+
+    target = [str(p) for p in paths]
+    return cellpy.get(target if len(target) > 1 else target[0], instrument=loader, **get_kwargs)
+
+
+def _streaming():
+    try:
+        from cellpy.readers import streaming
+    except ImportError as exc:  # pragma: no cover - depends on the installed cellpy
+        raise ProcessingError(
+            "Multi-file and cell-level processing need cellpy.readers.streaming "
+            "(jepegit/cellpy#1234); install a cellpy that includes it."
+        ) from exc
+    return streaming
+
+
+def streaming_chunks() -> bool:
+    """True when the installed cellpy's streaming builders take ``chunk_rows`` (jepegit/cellpy#1240)."""
+    try:
+        from cellpy.readers import streaming
+    except ImportError:  # pragma: no cover - depends on the installed cellpy
+        return False
+    return "chunk_rows" in inspect.signature(streaming.build_cellpy_file).parameters
+
+
+def default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs) -> None:
+    _streaming().build_cellpy_file(
+        [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader, **get_kwargs
+    )
+
+
+def default_append(existing: Path, paths: list[Path], loader: str, out: Path, **get_kwargs) -> list[str]:
+    return _streaming().append_to_cellpy_file(
+        existing, [str(p) for p in paths], mode="campaign", out=out, instrument=loader, **get_kwargs
+    )
+
+
+V9_META_JSON = "meta.json"
+
+
+def stamp_meta_document(
+    document: dict[str, Any],
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
+    """Set ``meta`` in a v9 ``meta.json`` document, in place.
+
+    A key is set where the document already has it: the common ``cell``
+    block, each test's ``cell`` block, and each test record (``cell_name``
+    is per test). Other keys are skipped.
+
+    Identity keys (`IDENTITY_META_KEYS`) are restricted to
+    ``compact_test_ids`` when that set is given, so a cell-level create that
+    owns only some raws does not overwrite sibling tests' ``uuid`` /
+    ``cell_name``. Shared keys still land on every block. ``external_id``
+    writes ``external_links["batbase"]``.
+    """
+    tests_doc = document.get("tests") or {}
+    all_tests = [test for test in tests_doc.values() if isinstance(test, dict)]
+    if compact_test_ids is None:
+        identity_tests = all_tests
+    else:
+        identity_tests = [
+            test
+            for key, test in tests_doc.items()
+            if isinstance(test, dict) and int(test.get("test_id", key)) in compact_test_ids
+        ]
+    shared = {key: value for key, value in meta.items() if key not in IDENTITY_META_KEYS}
+    identity = {key: value for key, value in meta.items() if key in IDENTITY_META_KEYS}
+
+    def _apply(blocks: list[Any], payload: dict[str, Any]) -> None:
+        for key, value in payload.items():
+            for block in blocks:
+                if isinstance(block, dict) and key in block:
+                    block[key] = value
+
+    _apply([document.get("cell")] + [test.get("cell") for test in all_tests] + all_tests, shared)
+    _apply([test.get("cell") for test in identity_tests] + identity_tests, identity)
+    if external_id is not None:
+        links = document.setdefault("external_links", {})
+        if not isinstance(links, dict):
+            links = {}
+            document["external_links"] = links
+        links["batbase"] = {"source_name": "batbase", "external_id": str(external_id)}
+
+
+def default_stamp(
+    path: Path,
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
+    """Set ``meta`` on a streamed v9 ``.cellpy`` in place.
+
+    Only ``meta.json`` is rewritten; the other members are copied byte for
+    byte. Reopening with cellpy and saving would replace the stored
+    ``cellpy_units`` with the configured defaults, because a v9 load does not
+    restore them.
+    """
+    stamped = path.with_name(f".{path.stem}.meta{path.suffix}")
+    try:
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(stamped, "w") as target:
+            for info in source.infolist():
+                if info.filename == V9_META_JSON:
+                    document = json.loads(source.read(info))
+                    stamp_meta_document(
+                        document,
+                        meta,
+                        compact_test_ids=compact_test_ids,
+                        external_id=external_id,
+                    )
+                    target.writestr(info, json.dumps(document, indent=2))
+                    continue
+                with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+        os.replace(stamped, path)
+    except Exception:
+        stamped.unlink(missing_ok=True)
+        raise
+
+
+def default_open_built(path: Path):
+    """Open a streamed ``.cellpy`` for readings: steps, summary and the last raw row.
+
+    ``checkup_readings`` takes the OCV from the last raw row, so that row is
+    read from the last parquet row group; the rest of the raw stays on disk.
+    """
+    import cellpy
+    import pyarrow.parquet as pq
+    from cellpy.readers.cellpy_file.format import V9_RAW_PARQUET
+
+    cell = cellpy.get(str(path), load_raw=False)
+    columns = list(cell.data.raw.columns)
+    with zipfile.ZipFile(path) as archive, archive.open(V9_RAW_PARQUET) as handle:
+        parquet = pq.ParquetFile(handle)
+        groups = [i for i in range(parquet.metadata.num_row_groups) if parquet.metadata.row_group(i).num_rows]
+        if not groups:
+            return cell
+        table = parquet.read_row_group(groups[-1])
+        tail = table.slice(table.num_rows - 1).to_pandas()
+    cell.data.raw = tail.reindex(columns=columns)
+    return cell
+
+
+def call_stamp(
+    stamp: Callable[..., None],
+    path: Path,
+    meta: dict[str, Any],
+    *,
+    compact_test_ids: set[int] | None = None,
+    external_id: str | None = None,
+) -> None:
+    """Call ``stamp`` with optional identity kwargs; fall back for simple fakes."""
+    try:
+        stamp(path, meta, compact_test_ids=compact_test_ids, external_id=external_id)
+    except TypeError:
+        stamp(path, meta)

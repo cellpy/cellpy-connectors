@@ -4,7 +4,7 @@
 `batbase-mcp-servers-design.md` phase C). Staging/prod memory is tight; MCP
 must not share the web process or import cellpy.
 
-**Decision:** Ship as `cellpy_connectors.batbase_mcp` optional `[mcp]` extra +
+**Decision:** Ship as `cellpy_connectors.batbase.mcp` (old path `batbase_mcp` re-exports; #45) optional `[mcp]` extra +
 `batbase-mcp` console script. Streamable HTTP (`stateless_http`,
 `json_response`). Auth = request Bearer or env token / client-credentials via
 `BatBaseClient`. Sibling process for gunicorn, mod_wsgi, and Docker (see

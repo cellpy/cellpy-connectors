@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from cellpy_connectors import batbase_cli, cli
+from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
+from cellpy_connectors.batbase import cli as batbase_cli
 from cellpy_connectors.batbase_results import (
     META_KEYS,
     load_files_map,
@@ -289,7 +290,7 @@ class FakeClient:
 
 
 def _patch_load(monkeypatch, cell):
-    import cellpy_connectors.batbase_results as results
+    import cellpy_connectors.processing.read as results
 
     original = results.read_cellpy
 
@@ -313,7 +314,7 @@ def test_cli_file_mode_prints_each_line_and_creates_nothing(monkeypatch, tmp_pat
             raise ValueError("not a cellpy file")
         return cell
 
-    import cellpy_connectors.batbase_results as results
+    import cellpy_connectors.processing.read as results
 
     original = results.read_cellpy
 
@@ -633,7 +634,7 @@ def test_cli_files_usage_errors_exit_2_before_load(tmp_path, monkeypatch, extra,
     if body is not None:
         spec.write_text(body, encoding="utf-8")
     monkeypatch.setattr(
-        "cellpy_connectors.batbase_results.read_cellpy",
+        "cellpy_connectors.processing.read.read_cellpy",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not load")),
     )
     args = ["batbase", "read", "--what", "summary", "--files", str(spec), *extra]
@@ -859,7 +860,7 @@ def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(batbase_cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
-    monkeypatch.setattr("cellpy_connectors.batbase_results.read_cellpy", fake_read)
+    monkeypatch.setattr("cellpy_connectors.processing.read.read_cellpy", fake_read)
     outcome = CliRunner().invoke(
         cli.app,
         ["batbase", "read", "--what", "summary", "--files", str(spec), "--json"],

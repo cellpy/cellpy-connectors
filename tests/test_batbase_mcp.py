@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from cellpy_connectors.batbase import BatBaseClient
-from cellpy_connectors.batbase_mcp import session as session_mod
+from cellpy_connectors.batbase.mcp import session as session_mod
 from cellpy_connectors.batbase_mcp.session import (
     PAGE_SIZE_MAX,
     McpAuthError,
@@ -105,7 +105,7 @@ def test_tools_registered_and_whoami_read_only():
 
 def test_bb_list_projects_via_fake_client():
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase_mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import tools as tools_mod
 
     fake = _FakeSession(
         {
@@ -125,7 +125,7 @@ def test_bb_list_projects_via_fake_client():
 def test_package_sources_do_not_import_cellpy():
     import inspect
 
-    from cellpy_connectors.batbase_mcp import server, session, tools
+    from cellpy_connectors.batbase.mcp import server, session, tools
 
     for mod in (session, server, tools):
         src = inspect.getsource(mod)

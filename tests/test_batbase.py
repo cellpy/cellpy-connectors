@@ -309,7 +309,7 @@ class _StubClient:
 @pytest.fixture
 def stub_client(monkeypatch: pytest.MonkeyPatch) -> type[_StubClient]:
     _StubClient.instances = []
-    monkeypatch.setattr("cellpy_connectors.batbase.BatBaseClient", _StubClient)
+    monkeypatch.setattr("cellpy_connectors.batbase.client.BatBaseClient", _StubClient)
     return _StubClient
 
 
@@ -352,7 +352,7 @@ def test_cli_auth_error_exits_1_without_traceback(monkeypatch: pytest.MonkeyPatc
         def whoami(self) -> dict[str, Any]:
             raise BatBaseAuthError("No BatBase credentials configured.")
 
-    monkeypatch.setattr("cellpy_connectors.batbase.BatBaseClient", _Failing)
+    monkeypatch.setattr("cellpy_connectors.batbase.client.BatBaseClient", _Failing)
     result = CliRunner().invoke(app, ["batbase", "check"])
     assert result.exit_code == 1
     assert "No BatBase credentials configured" in result.output

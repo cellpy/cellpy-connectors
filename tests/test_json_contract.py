@@ -25,7 +25,8 @@ from typing import Any
 
 import pytest
 
-from cellpy_connectors.batbase_results import CellpyTargetSpec, add_soc_columns
+from cellpy_connectors.batbase_results import CellpyTargetSpec
+from tests._process import add_soc_columns
 from tests.test_batbase_results import (
     FakeClient,
     FakeReading,

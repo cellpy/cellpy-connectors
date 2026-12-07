@@ -10,8 +10,6 @@ process (`run_in_child`) so the OS reclaims its memory.
 
 from __future__ import annotations
 
-import math
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -43,46 +41,6 @@ _CHUNKED_RSS_MIB_PER_K_ROWS = 4.0
 _CHUNKED_RSS_MIB_PER_K_ROWS_CORE = 1.0
 _CHUNKED_RSS_PER_FILE_MIB = 0.12
 MIB = 1024 * 1024
-_OFF = ("", "off", "none", "never")
-
-
-def _threshold(text: str | None, default: float | None, name: str) -> float | None:
-    if text is None:
-        return default
-    if text.strip().lower() in _OFF:
-        return None
-    try:
-        value = float(text)
-    except ValueError:
-        raise ValueError(f"{name} must be a number of MiB or 'off', got {text!r}.") from None
-    if value < 0 or math.isnan(value):
-        raise ValueError(f"{name} must be >= 0, got {text!r}.")
-    return value
-
-
-def _rows(text: str | None, default: int | None, name: str) -> int | None:
-    if text is None:
-        return default
-    if text.strip().lower() in _OFF:
-        return None
-    try:
-        value = int(text.strip().replace("_", ""))
-    except ValueError:
-        raise ValueError(f"{name} must be a whole number of rows or 'off', got {text!r}.") from None
-    if value < 1:
-        raise ValueError(f"{name} must be >= 1, got {text!r}.")
-    return value
-
-
-def _passthrough(text: str | None) -> tuple[str, ...] | None:
-    """``None`` / blank / ``all`` keeps every column, ``none`` keeps only core ones, else a name list."""
-    if text is None or text.strip().lower() in ("", "all"):
-        return None
-    if text.strip().lower() == "none":
-        return ()
-    return tuple(name.strip() for name in text.split(",") if name.strip())
-
-
 @dataclass(frozen=True)
 class MemoryPolicy:
     """When ``process_test`` streams, chunks or isolates a build, keyed on the largest raw file.
@@ -112,20 +70,6 @@ class MemoryPolicy:
     chunk_rows: int | None = DEFAULT_CHUNK_ROWS
     chunk_min_mib: float | None = DEFAULT_CHUNK_MIN_MIB
     passthrough_columns: tuple[str, ...] | None = None
-
-    @classmethod
-    def from_env(cls, environ: dict[str, str] | None = None) -> MemoryPolicy:
-        """Read the ``CELLPY_CONNECTORS_*`` variables; unset keeps the default, ``off`` disables."""
-        env = os.environ if environ is None else environ
-        factor = _threshold(env.get(RSS_FACTOR_ENV_VAR), DEFAULT_RSS_FACTOR, RSS_FACTOR_ENV_VAR)
-        return cls(
-            stream_min_mib=_threshold(env.get(STREAM_MIN_MIB_ENV_VAR), DEFAULT_STREAM_MIN_MIB, STREAM_MIN_MIB_ENV_VAR),
-            isolate_min_mib=_threshold(env.get(ISOLATE_MIN_MIB_ENV_VAR), None, ISOLATE_MIN_MIB_ENV_VAR),
-            rss_factor=DEFAULT_RSS_FACTOR if factor is None else factor,
-            chunk_rows=_rows(env.get(CHUNK_ROWS_ENV_VAR), DEFAULT_CHUNK_ROWS, CHUNK_ROWS_ENV_VAR),
-            chunk_min_mib=_threshold(env.get(CHUNK_MIN_MIB_ENV_VAR), DEFAULT_CHUNK_MIN_MIB, CHUNK_MIN_MIB_ENV_VAR),
-            passthrough_columns=_passthrough(env.get(PASSTHROUGH_ENV_VAR)),
-        )
 
     def streams(self, largest_mib: float) -> bool:
         return self.stream_min_mib is not None and largest_mib >= self.stream_min_mib

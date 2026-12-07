@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
 
 
 def main(argv: list[str] | None = None) -> int:
+    from cellpy_connectors.batbase.settings import BatBaseSettings
+
+    settings = BatBaseSettings.from_env()
     parser = argparse.ArgumentParser(
         prog="batbase-mcp",
         description=(
@@ -18,18 +20,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--host",
-        default=os.environ.get("BATBASE_MCP_HOST", "127.0.0.1"),
+        default=settings.mcp_host,
         help="Bind address (default 127.0.0.1 or $BATBASE_MCP_HOST)",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("BATBASE_MCP_PORT", "8100")),
+        default=settings.mcp_port,
         help="Bind port (default 8100 or $BATBASE_MCP_PORT)",
     )
     parser.add_argument(
         "--path",
-        default=os.environ.get("BATBASE_MCP_PATH", "/mcp"),
+        default=settings.mcp_path,
         help="Streamable HTTP path (default /mcp)",
     )
     parser.add_argument(

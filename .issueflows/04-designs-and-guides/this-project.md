@@ -13,7 +13,9 @@ Layout (#45): core modules at the top level (`errors`, `client`,
 `cellpy_connectors/processing/` (never imports a connector; `tests/test_layers.py`);
 all BatBase code in `cellpy_connectors/batbase/`. Processing is a
 connector-neutral pipeline (`processing/pipeline.py`, #44); BatBase plugs in
-as `BatBaseProcessingSource`. The old paths
+as `BatBaseProcessingSource`. Environment variables are read only in
+`processing/settings.py`, `batbase/settings.py` and `credentials.py` (#46;
+README "Environment variables"). The old paths
 (`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
 `batbase_mcp`) are thin re-export modules.
 

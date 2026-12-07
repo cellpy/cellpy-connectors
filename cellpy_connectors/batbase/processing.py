@@ -78,13 +78,10 @@ class BatBaseProcessingSource:
 def reading_extract(
     reading_names: ReadingNames | None,
     test_id: int,
-    options: ReadingOptions | None = None,
+    options: ReadingOptions,
 ) -> Callable[[Any], Any]:
-    """The pipeline's ``extract`` for one test: its reading-name rules, or the shared name list.
-
-    ``options`` default to `ReadingOptions.from_env`.
-    """
+    """The pipeline's ``extract`` for one test: its reading-name rules, or the shared name list."""
     from cellpy_connectors.batbase.reading_names import rules_for_test
 
     rules, names = rules_for_test(reading_names, test_id)
-    return bound_extract(rules=rules, names=names, options=options or ReadingOptions.from_env())
+    return bound_extract(rules=rules, names=names, options=options)

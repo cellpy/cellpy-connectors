@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from cellpy_connectors import cli
+from cellpy_connectors.processing.settings import reading_options_from_env
 from cellpy_connectors.reading_names import (
     ReadingNames,
     ReadingNamesError,
@@ -97,10 +98,10 @@ def test_reading_options_from_env(monkeypatch):
     monkeypatch.setenv("CELLPY_CONNECTORS_CYCLE_POLICY", "balanced")
     monkeypatch.setenv("CELLPY_CONNECTORS_RATE_TOLERANCE", "0.02")
     monkeypatch.setenv("CELLPY_CONNECTORS_BALANCE_TOLERANCE", "0.15")
-    options = ReadingOptions.from_env()
+    options = reading_options_from_env()
     assert options == ReadingOptions(cycle_policy="balanced", rate_tolerance=0.02, balance_tolerance=0.15)
     monkeypatch.setenv("CELLPY_CONNECTORS_RATE_TOLERANCE", "off")
-    assert ReadingOptions.from_env().rate_tolerance is None
+    assert reading_options_from_env().rate_tolerance is None
 
 
 def test_default_extract_unchanged_without_rules():

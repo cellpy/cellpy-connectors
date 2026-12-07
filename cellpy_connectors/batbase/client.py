@@ -27,7 +27,6 @@ Examples:
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -36,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 import requests
 from pydantic import SecretStr
 
+from cellpy_connectors.batbase.settings import BatBaseSettings
 from cellpy_connectors.client import ApiClientBase, SupportsRequest
 from cellpy_connectors.credentials import CredentialField, resolve_secret
 from cellpy_connectors.errors import (
@@ -49,11 +49,6 @@ if TYPE_CHECKING:  # pragma: no cover
     import typer
 
 CONNECTOR_NAME = "batbase"
-DEFAULT_URL = "http://localhost:8000"
-URL_ENV_VAR = "CELLPY_BATBASE_URL"
-# A bearer token issued elsewhere (e.g. by a BatBase worker for one job).
-# Used as is: no client credentials, no refresh.
-TOKEN_ENV_VAR = "CELLPY_BATBASE_TOKEN"
 TOKEN_PATH = "o/token/"
 API_PREFIX = "api/"
 DEFAULT_SCOPE = "read"
@@ -106,7 +101,7 @@ class _Token:
 
 def resolve_base_url(base_url: str | None = None) -> str:
     """``base_url`` argument, else ``CELLPY_BATBASE_URL``, else the dev server."""
-    return (base_url or os.environ.get(URL_ENV_VAR) or DEFAULT_URL).rstrip("/")
+    return (base_url or BatBaseSettings.from_env().url).rstrip("/")
 
 
 def api_path(endpoint: str) -> str:
@@ -161,7 +156,7 @@ class BatBaseClient(ApiClientBase):
         clock=time.monotonic,
     ) -> None:
         super().__init__(resolve_base_url(base_url), timeout=timeout, session=session)
-        self._static_token = access_token or os.environ.get(TOKEN_ENV_VAR) or None
+        self._static_token = access_token or BatBaseSettings.from_env().token
         self._client_id = client_id
         self._client_secret = client_secret
         self.scope = scope

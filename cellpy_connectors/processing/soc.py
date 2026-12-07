@@ -4,7 +4,7 @@
 columns from the test's nominal capacity. A cell-level (``campaign``) file
 counts one state of charge across all its tests. The count is reset at each
 reference performance test (``CELLPY_CONNECTORS_SOC_REANCHOR``, default
-``rpt`` with a C/20 recipe, `soc_reanchor`) so it does not drift over a long
+``rpt`` with a C/20 recipe; read by `cellpy_connectors.processing.settings`) so it does not drift over a long
 campaign. ``CELLPY_CONNECTORS_SOC=off`` turns it off. Skipped, never failed,
 when the test has no nominal capacity or cellpy cannot add the columns.
 """
@@ -12,7 +12,6 @@ when the test has no nominal capacity or cellpy cannot add the columns.
 from __future__ import annotations
 
 import inspect
-import json
 import os
 import shutil
 import zipfile
@@ -65,12 +64,6 @@ DEFAULT_SOC_RPT: dict[str, Any] = {
 }
 
 
-def soc_enabled(env: dict[str, str] | None = None) -> bool:
-    """False when ``CELLPY_CONNECTORS_SOC`` is ``off`` (or ``0`` / ``false`` / ``no``)."""
-    text = ((os.environ if env is None else env).get(SOC_ENV_VAR) or "").strip().lower()
-    return text not in ("off", "0", "false", "no", "none", "never")
-
-
 def soc_nominal(get_kwargs: dict[str, Any]) -> dict[str, Any] | None:
     """``add_soc`` keywords from the test's ``cellpy.get`` keywords, or ``None``.
 
@@ -86,7 +79,7 @@ def soc_nominal(get_kwargs: dict[str, Any]) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class ReanchorSettings:
-    """How the state of charge is re-anchored (`soc_reanchor`).
+    """How the state of charge is re-anchored (read by ``settings.soc_reanchor``).
 
     ``mode`` is one of `SOC_REANCHOR_MODES`; ``rpt`` the recipe name or
     document (``rpt`` mode only); ``options`` extra ``add_soc`` keywords
@@ -98,52 +91,22 @@ class ReanchorSettings:
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
-def soc_reanchor(env: dict[str, str] | None = None) -> ReanchorSettings | None:
-    """The re-anchor settings from the environment, or ``None`` when off.
+@dataclass(frozen=True)
+class SocSettings:
+    """Whether to add state-of-charge columns, and how to re-anchor them.
 
-    Nothing here imports cellpy; `reanchor_kwargs` turns them into ``add_soc``
-    keywords. A value that cannot be read raises ``ValueError``.
+    ``reanchor_error`` keeps unreadable re-anchor settings (the columns are
+    then added without re-anchoring). The defaults are what an empty
+    environment gives (`cellpy_connectors.processing.settings.soc_settings`).
     """
-    source = os.environ if env is None else env
-    mode = (source.get(SOC_REANCHOR_ENV_VAR) or "").strip().lower() or "rpt"
-    if mode in ("off", "0", "false", "no", "none", "never"):
-        return None
-    if mode not in SOC_REANCHOR_MODES:
-        raise ValueError(f"{SOC_REANCHOR_ENV_VAR}={mode!r}: expected one of {', '.join(SOC_REANCHOR_MODES)} or off")
-    rpt: str | dict[str, Any] | None = None
-    if mode == "rpt":
-        text = (source.get(SOC_RPT_ENV_VAR) or "").strip()
-        if not text:
-            rpt = DEFAULT_SOC_RPT
-        elif text.startswith("{"):
-            try:
-                document = json.loads(text)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"{SOC_RPT_ENV_VAR} is not valid JSON: {exc}") from exc
-            if not isinstance(document, dict):
-                raise ValueError(f"{SOC_RPT_ENV_VAR} must be a JSON object (an RPT recipe document)")
-            rpt = document
-        else:
-            rpt = text
-    options: dict[str, Any] = {}
-    text = (source.get(SOC_REANCHOR_OPTIONS_ENV_VAR) or "").strip()
-    if text:
-        try:
-            options = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"{SOC_REANCHOR_OPTIONS_ENV_VAR} is not valid JSON: {exc}") from exc
-        if not isinstance(options, dict):
-            raise ValueError(f"{SOC_REANCHOR_OPTIONS_ENV_VAR} must be a JSON object")
-        unknown = sorted(set(options) - SOC_REANCHOR_OPTIONS)
-        if unknown:
-            raise ValueError(
-                f"{SOC_REANCHOR_OPTIONS_ENV_VAR}: unknown key(s) {unknown}; allowed: {sorted(SOC_REANCHOR_OPTIONS)}"
-            )
-    return ReanchorSettings(mode=mode, rpt=rpt, options=options)
+
+    enabled: bool = True
+    reanchor: ReanchorSettings | None = field(default_factory=lambda: ReanchorSettings(mode="rpt", rpt=DEFAULT_SOC_RPT))
+    reanchor_error: str | None = None
 
 
 def reanchor_label(settings: ReanchorSettings) -> dict[str, Any]:
-    """JSON-safe description of `soc_reanchor` settings for the result."""
+    """JSON-safe description of re-anchor settings for the result."""
     label: dict[str, Any] = {"mode": settings.mode}
     rpt = settings.rpt
     if isinstance(rpt, dict):
@@ -168,7 +131,7 @@ def reanchor_supported() -> bool:
 
 
 def reanchor_kwargs(settings: ReanchorSettings) -> dict[str, Any]:
-    """``add_soc`` keywords for `soc_reanchor` settings (imports cellpy for a recipe document)."""
+    """``add_soc`` keywords for re-anchor settings (imports cellpy for a recipe document)."""
     mode = settings.mode
     if mode != "rpt":
         reanchor: Any = mode
@@ -298,6 +261,7 @@ def add_soc_columns(
     get_kwargs: dict[str, Any],
     add: Callable[[Any, dict[str, Any]], dict[str, Any] | None],
     *,
+    soc: SocSettings,
     carry_across_tests: bool = False,
 ) -> SocReport:
     """Run ``add(target, kwargs)`` and say what happened; never raises.
@@ -307,7 +271,7 @@ def add_soc_columns(
     Ah balance across all the file's tests instead of starting again at each
     test (cellpy >= 2.2.0).
 
-    Re-anchoring (`soc_reanchor`) resets the count at each reference
+    Re-anchoring (``soc.reanchor``) resets the count at each reference
     performance test, so it does not drift. It needs a cellpy whose
     ``add_soc`` takes ``reanchor``. Without one, with unreadable settings, or
     when cellpy fails with them, the columns are added without re-anchoring.
@@ -316,7 +280,7 @@ def add_soc_columns(
     The answer is the result's ``soc`` (`SocReport`): added with the nominal
     capacity and a `ReanchorNote`, or not added with a reason.
     """
-    if not soc_enabled():
+    if not soc.enabled:
         return SocReport(added=False, reason=f"{SOC_ENV_VAR}=off")
     nominal = soc_nominal(get_kwargs)
     if nominal is None:
@@ -326,12 +290,9 @@ def add_soc_columns(
 
     reason: str | None = None
     extra: dict[str, Any] = {}
-    settings: ReanchorSettings | None
-    try:
-        settings = soc_reanchor()
-    except ValueError as exc:
-        settings = None
-        mode, reason = "invalid", str(exc)
+    settings = soc.reanchor
+    if soc.reanchor_error is not None:
+        mode, reason = "invalid", soc.reanchor_error
     else:
         mode = "off" if settings is None else settings.mode
     if settings is not None:

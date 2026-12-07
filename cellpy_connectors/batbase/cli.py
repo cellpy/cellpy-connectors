@@ -7,6 +7,11 @@ entry point). Output is parsed by BatBase's worker: keep it stable.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, NamedTuple
+
 import typer
 
 batbase_app = typer.Typer(
@@ -38,6 +43,29 @@ def _client(url: str | None, anonymous: bool, scope: str):
     return BatBaseClient(url, anonymous=anonymous, scope=scope)
 
 
+@contextmanager
+def _fail_on(*errors: type[Exception]) -> Iterator[None]:
+    """Report one of ``errors`` (default `ConnectorError`) on stderr and exit 1."""
+    from cellpy_connectors.errors import ConnectorError
+
+    caught = errors or (ConnectorError,)
+    try:
+        yield
+    except caught as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _path_map(option: str | None, *, hint: str | None = None) -> list[tuple[str, str]]:
+    """``--path-map``, else ``$CELLPY_BATBASE_PATH_MAP``, parsed; a bad map is a usage error."""
+    from cellpy_connectors.batbase.settings import BatBaseSettings
+
+    try:
+        return BatBaseSettings.from_env().path_map(option)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint=hint) from exc
+
+
 def _backend():
     """The cellpy calls for ``process``; tests replace this, like `_client`."""
     from cellpy_connectors.processing.backend import DefaultCellpyBackend
@@ -64,13 +92,8 @@ def batbase_check(
     """Fetch a token and GET /api/ to prove the connection works."""
     import json
 
-    from cellpy_connectors.errors import ConnectorError
-
-    try:
+    with _fail_on():
         report = _client(url, anonymous, scope).whoami()
-    except ConnectorError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(report, indent=2))
 
 
@@ -86,27 +109,22 @@ def batbase_get(
     """GET an endpoint and print the JSON. Use `get ''` for the API index."""
     import json
 
-    from cellpy_connectors.errors import ConnectorError
-
     client = _client(url, anonymous, scope)
-    try:
+    with _fail_on():
         params = _parse_params(param)
         payload = client.get_all(endpoint, **params) if all_pages else client.get(endpoint, **params)
-    except ConnectorError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
 
 
 def _reading_options_from_cli(
+    env: Any,
     cycle_policy: str | None,
     rate_tolerance: float | None,
     balance_tolerance: float | None,
 ):
-    """Merge CLI reading knobs over env defaults (CLI wins when set)."""
+    """Merge CLI reading knobs over the environment's (``env``, `ReadingOptions`); CLI wins when set."""
     from cellpy_connectors.processing.readings import ReadingOptions
 
-    env = ReadingOptions.from_env()
     return ReadingOptions(
         cycle_policy=cycle_policy if cycle_policy is not None else env.cycle_policy,
         rate_tolerance=rate_tolerance if rate_tolerance is not None else env.rate_tolerance,
@@ -176,25 +194,18 @@ def batbase_process(
     CELLPY_CONNECTORS_RATE_TOLERANCE / CELLPY_CONNECTORS_BALANCE_TOLERANCE.
     """
     import json
-    import os
-    from pathlib import Path
 
     from cellpy_connectors.batbase.formats import parse_cellpy_targets, read_targets_text
     from cellpy_connectors.batbase.processing import BatBaseProcessingSource, reading_extract
     from cellpy_connectors.batbase.reading_names import load_reading_names_arg
-    from cellpy_connectors.errors import ConnectorError
-    from cellpy_connectors.processing.memory import MemoryPolicy
-    from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, parse_path_map
     from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
     from cellpy_connectors.processing.readings import ReadingNamesError
+    from cellpy_connectors.processing.settings import ProcessingSettings
 
+    mapping = _path_map(path_map, hint="--path-map")
     try:
-        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc), param_hint="--path-map") from exc
-    try:
-        memory = MemoryPolicy.from_env()
-        options = _reading_options_from_cli(cycle_policy, rate_tolerance, balance_tolerance)
+        processing = ProcessingSettings.from_env()
+        options = _reading_options_from_cli(processing.reading, cycle_policy, rate_tolerance, balance_tolerance)
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
@@ -214,10 +225,17 @@ def batbase_process(
     client = _client(url, anonymous, "read" if dry_run else "read write")
     batbase = BatBaseProcessingSource(client, label=source)
     backend = _backend()
-    settings = ProcessSettings(path_map=mapping, dry_run=dry_run, cellpy_root=root, memory=memory)
+    settings = ProcessSettings(
+        path_map=mapping,
+        dry_run=dry_run,
+        cellpy_root=root,
+        memory=processing.memory,
+        reading=options,
+        soc=processing.soc,
+    )
     failed = 0
     for test_id in test_ids:
-        try:
+        with _fail_on():
             result = process_test(
                 batbase,
                 backend,
@@ -226,9 +244,6 @@ def batbase_process(
                 extract=reading_extract(names_arg, test_id, options),
                 settings=settings,
             )
-        except ConnectorError as exc:
-            typer.echo(str(exc), err=True)
-            raise typer.Exit(code=1) from exc
         for item in (result, *result.companion_results):
             failed += not item.ok
             if as_json:
@@ -275,18 +290,18 @@ def batbase_extract(
     bounded-memory path as process). Posts nothing. For explorer dry-runs and tests.
     """
     import json
-    import os
 
     from cellpy_connectors.batbase.reading_names import load_reading_names_arg
     from cellpy_connectors.errors import ProcessingError
     from cellpy_connectors.processing.files import default_open_built
-    from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
+    from cellpy_connectors.processing.paths import local_path
     from cellpy_connectors.processing.readings import ReadingNamesError, extract_checkup_readings
+    from cellpy_connectors.processing.settings import reading_options_from_env
 
+    mapping = _path_map(path_map)
     try:
-        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
         path = local_path(file, mapping)
-        options = _reading_options_from_cli(cycle_policy, rate_tolerance, balance_tolerance)
+        options = _reading_options_from_cli(reading_options_from_env(), cycle_policy, rate_tolerance, balance_tolerance)
         names_arg = load_reading_names_arg(reading_names) if reading_names is not None else None
     except (ValueError, ReadingNamesError, ProcessingError) as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -322,7 +337,7 @@ def batbase_extract(
     except ReadingNamesError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    except Exception as exc:  # CLI surface: report any failure, exit 1
+    except Exception as exc:  # CLI surface: report any failure, exit 1 (also catches the Exit(2) above; #46 notes)
         typer.echo(f"{type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -339,7 +354,7 @@ def batbase_extract(
 
 
 @batbase_app.command("read")
-def batbase_read(  # noqa: C901 - shared input loop in #46
+def batbase_read(
     test_ids: list[int] | None = typer.Argument(None, help="BatBase test ids. Omit when using --file or --files."),
     file: list[str] | None = typer.Option(None, "--file", help="`.cellpy` URI or path. Repeatable. No API call."),
     files_json: str | None = typer.Option(
@@ -371,20 +386,8 @@ def batbase_read(  # noqa: C901 - shared input loop in #46
     anonymous: bool = _ANON_OPTION,
 ) -> None:
     """Print summary, steps, or metadata from `.cellpy` files. Writes nothing."""
-    import json
-    import os
-
-    from cellpy_connectors.batbase.formats import load_files_map, primary_cellpy_uri
-    from cellpy_connectors.errors import ConnectorError, ProcessingError
-    from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
     from cellpy_connectors.processing.read import ReadResult, read_cellpy
-    from cellpy_connectors.processing.read_options import (
-        parse_columns,
-        parse_cycles,
-        parse_files_columns,
-        parse_max_rows,
-        parse_series,
-    )
+    from cellpy_connectors.processing.read_options import parse_columns, parse_cycles, parse_max_rows, parse_series
 
     files = file or []
     ids = test_ids or []
@@ -395,6 +398,47 @@ def batbase_read(  # noqa: C901 - shared input loop in #46
         raise typer.BadParameter("pass TEST_IDS, --file, or --files")
     if what not in {"summary", "steps", "meta"}:
         raise typer.BadParameter("--what must be summary, steps, or meta", param_hint="--what")
+    emit = _emitter(as_json)
+
+    if files_json:
+        if series:
+            raise typer.BadParameter("use --columns with --files")
+        failed = _read_files_map(files_json, what, columns, cycles, retention_ref, max_rows, path_map, emit)
+    else:
+        try:
+            chosen_series = parse_series(series, what=what)
+            chosen_columns = parse_columns(columns)
+            chosen_cycles = parse_cycles(cycles)
+            row_cap = parse_max_rows(10000 if max_rows is None else max_rows)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        mapping = _path_map(path_map)
+        inputs = _file_inputs(files, mapping) if files else _test_inputs(ids, mapping, url, anonymous)
+        failed = 0
+        for item in inputs:
+            if item.path is None:
+                result = ReadResult(ok=False, error=item.error, test_id=item.test_id, uri=item.uri, what=what)
+            else:
+                result = read_cellpy(
+                    item.path,
+                    uri=item.uri or str(item.path),
+                    test_id=item.test_id,
+                    what=what,
+                    series=chosen_series,
+                    columns=chosen_columns,
+                    cycles=chosen_cycles,
+                    retention_ref=retention_ref,
+                    max_rows=row_cap,
+                )
+            failed += not result.ok
+            emit(result)
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _emitter(as_json: bool) -> Callable[[Any], None]:
+    """How ``read`` prints one result: a JSON line, or a short line (errors on stderr)."""
+    import json
 
     def emit(result) -> None:
         if as_json:
@@ -404,122 +448,92 @@ def batbase_read(  # noqa: C901 - shared input loop in #46
         else:
             typer.echo(result.error or "failed", err=True)
 
-    if files_json:
-        if series:
-            raise typer.BadParameter("use --columns with --files")
+    return emit
+
+
+class _ReadInput(NamedTuple):
+    """One ``read`` input: a local path, or why there is none."""
+
+    uri: str | None
+    test_id: int | None
+    path: Path | None = None
+    error: str | None = None
+
+
+def _file_inputs(files: list[str], mapping: list[tuple[str, str]]) -> Iterator[_ReadInput]:
+    """``--file`` URIs or paths, mapped to local paths."""
+    from cellpy_connectors.errors import ProcessingError
+    from cellpy_connectors.processing.paths import local_path
+
+    for uri in files:
         try:
-            chosen = parse_files_columns(columns)
-            chosen_cycles = parse_cycles(cycles)
-            row_cap = None if max_rows is None else parse_max_rows(max_rows)
-            targets = load_files_map(files_json)
-            # Path map is unused for legacy path-only maps. When raw_uris are
-            # present, resolve URIs the same way checkup readings_tests does;
-            # basename matching still works without a map.
-            mapping: list[tuple[str, str]] = []
-            if any(target.raw_uris for target in targets):
-                mapping = parse_path_map(
-                    path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR)
-                )
-        except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
-        failed = 0
-        for target in targets:
-            result = read_cellpy(
-                target.path,
-                uri=str(target.path),
-                test_id=target.test_id,
-                what=what,
-                series=None,
-                columns=chosen,
-                cycles=chosen_cycles,
-                retention_ref=retention_ref,
-                max_rows=row_cap,
-                layout="rows",
-                raw_uris=target.raw_uris,
-                path_map=mapping,
-            )
-            failed += not result.ok
-            emit(result)
-        if failed:
-            raise typer.Exit(code=1)
-        return
+            yield _ReadInput(uri, None, path=local_path(uri, mapping))
+        except ProcessingError as exc:
+            yield _ReadInput(uri, None, error=f"{type(exc).__name__}: {exc}")
+
+
+def _test_inputs(ids: list[int], mapping: list[tuple[str, str]], url: str | None, anonymous: bool) -> Iterator[_ReadInput]:
+    """Each test's primary ``.cellpy`` file from BatBase; an API error stops the command (exit 1)."""
+    from cellpy_connectors.batbase.formats import primary_cellpy_uri
+    from cellpy_connectors.errors import ProcessingError
+    from cellpy_connectors.processing.paths import local_path
+
+    client = _client(url, anonymous, "read")
+    for test_id in ids:
+        with _fail_on():  # includes BatBaseAuthError
+            row = client.get(f"test-experiment/{test_id}")
+        test_uri = primary_cellpy_uri(row)
+        if not test_uri:
+            yield _ReadInput(None, test_id, error=f"test {test_id} has no cellpy file in BatBase")
+            continue
+        try:
+            yield _ReadInput(test_uri, test_id, path=local_path(test_uri, mapping))
+        except ProcessingError as exc:
+            yield _ReadInput(test_uri, test_id, error=f"{type(exc).__name__}: {exc}")
+
+
+def _read_files_map(
+    files_json: str,
+    what: str,
+    columns: str | None,
+    cycles: str | None,
+    retention_ref: int | None,
+    max_rows: int | None,
+    path_map: str | None,
+    emit: Callable[[Any], None],
+) -> int:
+    """``read --files``: BatBase's worker shape (row-oriented JSON, no API call). Returns the failures."""
+    from cellpy_connectors.batbase.formats import load_files_map
+    from cellpy_connectors.processing.read import read_cellpy
+    from cellpy_connectors.processing.read_options import parse_cycles, parse_files_columns, parse_max_rows
 
     try:
-        chosen_series = parse_series(series, what=what)
-        chosen_columns = parse_columns(columns)
+        chosen = parse_files_columns(columns)
         chosen_cycles = parse_cycles(cycles)
-        row_cap = parse_max_rows(10000 if max_rows is None else max_rows)
-        mapping = parse_path_map(path_map if path_map is not None else os.environ.get(PATH_MAP_ENV_VAR))
+        row_cap = None if max_rows is None else parse_max_rows(max_rows)
+        targets = load_files_map(files_json)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
-
+    # Path map is unused for legacy path-only maps. When raw_uris are present,
+    # resolve URIs the same way checkup readings_tests does; basename matching
+    # still works without a map.
+    mapping = _path_map(path_map) if any(target.raw_uris for target in targets) else []
     failed = 0
-    if files:
-        for uri in files:
-            try:
-                path = local_path(uri, mapping)
-            except ProcessingError as exc:
-                result = ReadResult(ok=False, error=f"{type(exc).__name__}: {exc}", uri=uri, what=what)
-                failed += 1
-                emit(result)
-                continue
-            result = read_cellpy(
-                path,
-                uri=uri,
-                test_id=None,
-                what=what,
-                series=chosen_series,
-                columns=chosen_columns,
-                cycles=chosen_cycles,
-                retention_ref=retention_ref,
-                max_rows=row_cap,
-            )
-            failed += not result.ok
-            emit(result)
-    else:
-        client = _client(url, anonymous, "read")
-        for test_id in ids:
-            try:
-                row = client.get(f"test-experiment/{test_id}")
-            except ConnectorError as exc:  # includes BatBaseAuthError
-                typer.echo(str(exc), err=True)
-                raise typer.Exit(code=1) from exc
-            test_uri = primary_cellpy_uri(row)
-            if not test_uri:
-                result = ReadResult(
-                    ok=False,
-                    error=f"test {test_id} has no cellpy file in BatBase",
-                    test_id=test_id,
-                    what=what,
-                )
-                failed += 1
-                emit(result)
-                continue
-            try:
-                path = local_path(test_uri, mapping)
-            except ProcessingError as exc:
-                result = ReadResult(
-                    ok=False,
-                    error=f"{type(exc).__name__}: {exc}",
-                    test_id=test_id,
-                    uri=test_uri,
-                    what=what,
-                )
-                failed += 1
-                emit(result)
-                continue
-            result = read_cellpy(
-                path,
-                uri=test_uri,
-                test_id=test_id,
-                what=what,
-                series=chosen_series,
-                columns=chosen_columns,
-                cycles=chosen_cycles,
-                retention_ref=retention_ref,
-                max_rows=row_cap,
-            )
-            failed += not result.ok
-            emit(result)
-    if failed:
-        raise typer.Exit(code=1)
+    for target in targets:
+        result = read_cellpy(
+            target.path,
+            uri=str(target.path),
+            test_id=target.test_id,
+            what=what,
+            series=None,
+            columns=chosen,
+            cycles=chosen_cycles,
+            retention_ref=retention_ref,
+            max_rows=row_cap,
+            layout="rows",
+            raw_uris=target.raw_uris,
+            path_map=mapping,
+        )
+        failed += not result.ok
+        emit(result)
+    return failed

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from cellpy_connectors import cli
+from cellpy_connectors import batbase_cli, cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase_results import (
     META_KEYS,
@@ -349,7 +349,7 @@ def test_cli_test_ids_pick_the_primary_cellpy_file_and_do_not_write(monkeypatch,
             8: {"files": [{"kind": "raw", "uri": "raw.csv", "is_primary": True}]},
         }
     )
-    monkeypatch.setattr(cli, "_client", lambda url, anonymous, scope: client)
+    monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
     _patch_load(monkeypatch, Cell(_summary()))
     outcome = CliRunner().invoke(
         cli.app,
@@ -366,7 +366,7 @@ def test_cli_test_ids_pick_the_primary_cellpy_file_and_do_not_write(monkeypatch,
 
 def test_cli_read_auth_error_stops_the_run(monkeypatch):
     client = FakeClient({}, fail=BatBaseAuthError("no token"))
-    monkeypatch.setattr(cli, "_client", lambda *a, **k: client)
+    monkeypatch.setattr(batbase_cli, "_client", lambda *a, **k: client)
     outcome = CliRunner().invoke(cli.app, ["batbase", "read", "7", "--what", "meta"])
     assert outcome.exit_code == 1
     assert "no token" in outcome.stderr
@@ -562,7 +562,7 @@ def test_cli_files_map_matches_the_batbase_worker_contract(monkeypatch, tmp_path
     spec = tmp_path / "files.json"
     spec.write_text(json.dumps({"25195": str(good)}), encoding="utf-8")
     before = {path.name for path in tmp_path.iterdir()}
-    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    monkeypatch.setattr(batbase_cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
     monkeypatch.setenv("CELLPY_BATBASE_PATH_MAP", "not-a-map")
     monkeypatch.delenv("CELLPY_BATBASE_URL", raising=False)
     monkeypatch.delenv("CELLPY_BATBASE_TOKEN", raising=False)
@@ -599,7 +599,7 @@ def test_cli_files_one_bad_file_still_prints_every_key(monkeypatch, tmp_path):
     missing = tmp_path / "gone.cellpy"
     spec = tmp_path / "files.json"
     spec.write_text(json.dumps({"25195": str(good), "25205": str(missing)}), encoding="utf-8")
-    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    monkeypatch.setattr(batbase_cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
     _patch_load(monkeypatch, Cell(_summary()))
     outcome = CliRunner().invoke(
         cli.app,
@@ -858,7 +858,7 @@ def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
             mtime="2026-01-01T00:00:00Z",
         )
 
-    monkeypatch.setattr(cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
+    monkeypatch.setattr(batbase_cli, "_client", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no API")))
     monkeypatch.setattr("cellpy_connectors.batbase_results.read_cellpy", fake_read)
     outcome = CliRunner().invoke(
         cli.app,

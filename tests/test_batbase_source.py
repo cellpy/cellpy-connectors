@@ -127,8 +127,8 @@ class FakeBatBase:
             for row in self.rows:
                 if row["id"] == int(ident):
                     return row
-            raise ConnectorError(f"HTTP 404 from {BASE}api/{endpoint}/")
-        raise ConnectorError(f"HTTP 404 from {BASE}api/{endpoint}/")
+            raise ConnectorError(f"HTTP 404 from {BASE}api/{endpoint}/", status_code=404)
+        raise ConnectorError(f"HTTP 404 from {BASE}api/{endpoint}/", status_code=404)
 
     def get_all(self, endpoint: str, **params: Any) -> list[Any]:
         self.calls.append(("get_all", endpoint, params))

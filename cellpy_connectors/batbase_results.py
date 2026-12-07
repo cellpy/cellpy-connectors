@@ -1566,7 +1566,7 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
     ``rate_tolerance`` / ``balance_tolerance`` into ``checkup_readings``.
     A custom ``extract`` callable wins over both.
     """
-    from cellpy_connectors.batbase import BatBaseAuthError
+    from cellpy_connectors.errors import ConnectorAuthError
     from cellpy_connectors.reading_names import ReadingOptions, rules_for_test
 
     result = ProcessResult(test_id=test_id)
@@ -1737,7 +1737,7 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
             if result.readings:
                 try:
                     result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
-                except BatBaseAuthError:
+                except ConnectorAuthError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                     result.error = f"{type(exc).__name__}: {exc}"
@@ -1746,11 +1746,11 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
                     continue
                 try:
                     comp.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": comp.readings})
-                except BatBaseAuthError:
+                except ConnectorAuthError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                     comp.error = f"{type(exc).__name__}: {exc}"
-    except BatBaseAuthError:
+    except ConnectorAuthError:
         raise
     except Exception as exc:  # noqa: BLE001 - one bad file must not stop a batch
         result.companion_results.clear()

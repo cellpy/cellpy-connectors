@@ -76,7 +76,8 @@ without importing this package.
 ## Configure
 
 `configure` writes secrets to the OS keyring. It only accepts connector names
-that have registered a spec (currently `batbase`):
+that have registered a spec (currently `batbase`; see
+[Adding a connector](#adding-a-connector)):
 
 ```bash
 cellpy connectors configure batbase
@@ -314,6 +315,62 @@ client = BatBaseClient(scope="read write")
 result = process_test(client, 321, path_map=parse_path_map("smb://lab-share/pec=/data/raw/pec"))
 print(result.ok, result.readings, result.error)
 ```
+
+## Adding a connector
+
+A connector is found through the `cellpy_connectors.connectors` entry-point
+group, the same way BatBase is registered. It can live in this package or in
+a separate one; no file here needs to change.
+
+```python
+# mylims_connector/__init__.py
+import typer
+
+from cellpy_connectors.client import ApiClientBase
+from cellpy_connectors.credentials import CredentialField, resolve_secret
+from cellpy_connectors.registry import ConnectorSpec
+
+TOKEN = CredentialField(
+    name="MyLIMS token",
+    env_var="CELLPY_MYLIMS_TOKEN",        # prefix CELLPY_<NAME>_
+    keyring_service="cellpy-connectors/mylims",
+    keyring_username="token",
+    prompt="MyLIMS token",
+)
+
+
+class MyLimsClient(ApiClientBase):
+    def auth_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Token {resolve_secret(None, TOKEN).get_secret_value()}"}
+
+
+def _cli() -> typer.Typer:             # optional: cellpy connectors mylims …
+    from mylims_connector.cli import app
+
+    return app
+
+
+SPEC = ConnectorSpec(name="mylims", fields=(TOKEN,), cli=_cli)
+```
+
+```toml
+# the connector package's pyproject.toml
+[project.entry-points."cellpy_connectors.connectors"]
+mylims = "mylims_connector:SPEC"
+```
+
+That gives `cellpy connectors configure mylims` and `cellpy connectors mylims …`.
+
+- `ApiClientBase` provides the session, timeouts, retries on GET, and the
+  error mapping (`ConnectorAuthError` for 401/403, `ConnectorError` with
+  `status_code` otherwise). Override `auth_headers()` to authenticate,
+  `refresh_auth()` to renew a token after a 401 (one retry), and
+  `raise_for_status()` for your own error messages. Requests never leave the
+  client's `base_url`.
+- A cellpy metadata source is registered with cellpy's own entry point,
+  `cellpy.metadata_sources` (see BatBase above).
+- An entry point that fails to load, or whose name is not `spec.name`, is
+  skipped with a warning; the other connectors keep working.
 
 ## Tests
 

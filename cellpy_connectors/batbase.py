@@ -31,19 +31,22 @@ import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import requests
 from pydantic import SecretStr
 
-from cellpy_connectors.client import ApiClientBase, SupportsRequest, _raise_for_status
+from cellpy_connectors.client import ApiClientBase, SupportsRequest
 from cellpy_connectors.credentials import CredentialField, resolve_secret
 from cellpy_connectors.errors import (
     ConnectorAuthError,
     ConnectorCredentialsError,
     ConnectorError,
 )
-from cellpy_connectors.registry import ConnectorSpec, register
+from cellpy_connectors.registry import ConnectorSpec
+
+if TYPE_CHECKING:  # pragma: no cover
+    import typer
 
 CONNECTOR_NAME = "batbase"
 DEFAULT_URL = "http://localhost:8000"
@@ -75,8 +78,17 @@ CLIENT_SECRET_FIELD = CredentialField(
     prompt="BatBase client secret",
 )
 
-SPEC = ConnectorSpec(name=CONNECTOR_NAME, fields=(CLIENT_ID_FIELD, CLIENT_SECRET_FIELD))
-register(SPEC)
+
+
+def _cli() -> typer.Typer:
+    """``cellpy connectors batbase …``; imported only when the CLI is built."""
+    from cellpy_connectors.batbase_cli import build_app
+
+    return build_app()
+
+
+#: Registered through the ``cellpy_connectors.connectors`` entry point (pyproject.toml).
+SPEC = ConnectorSpec(name=CONNECTOR_NAME, fields=(CLIENT_ID_FIELD, CLIENT_SECRET_FIELD), cli=_cli)
 
 
 class BatBaseAuthError(ConnectorAuthError):
@@ -191,9 +203,10 @@ class BatBaseClient(ApiClientBase):
                 f"BatBase rejected the client credentials at {url} "
                 f"({response.status_code}): {(response.text or '').strip()[:200]}. "
                 "Check the client id/secret (rotate it in BatBase if lost) and "
-                f"that the scope {self.scope!r} is allowed for your user."
+                f"that the scope {self.scope!r} is allowed for your user.",
+                status_code=response.status_code,
             )
-        _raise_for_status(response)
+        self.raise_for_status(response, "POST", url)
         try:
             payload = response.json()
             access_token = payload["access_token"]
@@ -216,32 +229,31 @@ class BatBaseClient(ApiClientBase):
         """Forget the cached token so the next call fetches a new one."""
         self._token = None
 
-    # -- transport --------------------------------------------------------
-    def request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
-        """Send ``method`` to ``path`` with a bearer token; re-auth once on 401."""
-        return self._request(method, path, retry_auth=True, **kwargs)
+    # -- ApiClientBase hooks ----------------------------------------------
+    def auth_headers(self) -> dict[str, str]:
+        """Bearer token on every request, unless anonymous."""
+        return {} if self.anonymous else {"Authorization": f"Bearer {self.token()}"}
 
-    def _request(self, method: str, path: str, *, retry_auth: bool, **kwargs: Any) -> requests.Response:
-        url = self.base_url + path.lstrip("/")  # base_url always ends with "/"
-        headers = dict(kwargs.pop("headers", None) or {})
-        if not self.anonymous:
-            headers["Authorization"] = f"Bearer {self.token()}"
-        kwargs.setdefault("timeout", self.timeout)
-        try:
-            response = self.session.request(method, url, headers=headers, **kwargs)
-        except requests.RequestException as exc:
-            raise ConnectorError(f"Request to {url} failed: {exc}") from exc
-        if response.status_code == 401 and not self.anonymous and retry_auth and not self._static_token:
-            # Token revoked or the secret rotated mid-session: one fresh token, one retry.
-            self.invalidate_token()
-            return self._request(method, path, retry_auth=False, **kwargs)
+    def refresh_auth(self) -> bool:
+        """Token revoked or the secret rotated mid-session: one fresh token, one retry.
+
+        Not for anonymous access or a token issued elsewhere (it cannot be refreshed).
+        """
+        if self.anonymous or self._static_token:
+            return False
+        self.invalidate_token()
+        return True
+
+    def raise_for_status(self, response: requests.Response, method: str, url: str) -> requests.Response:
+        """401/403 become `BatBaseAuthError` with BatBase's hints; the rest as in the base."""
         if response.status_code in (401, 403):
             hint = " (anonymous access; this host requires a token)" if self.anonymous else ""
             raise BatBaseAuthError(
                 f"BatBase refused {method} {url} ({response.status_code}){hint}: "
-                f"{(response.text or '').strip()[:200]}"
+                f"{(response.text or '').strip()[:200]}",
+                status_code=response.status_code,
             )
-        return _raise_for_status(response)
+        return super().raise_for_status(response, method, url)
 
     # -- read passthrough -------------------------------------------------
     def get(self, endpoint: str, **params: Any) -> Any:

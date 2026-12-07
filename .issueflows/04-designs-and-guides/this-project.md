@@ -40,11 +40,12 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 - Conventional Commits; squash-merge on GitHub
 - `cellpy` is not a runtime dependency of this package
 - One top-level CLI slot: entry-point name `connectors`. `ping`,
-  `configure` and the `batbase` sub-app share the Typer `app` in
-  `cellpy_connectors.cli`
-- Shipped connectors register their `ConnectorSpec` on import;
-  `cli._load_builtin_connectors()` imports them before `configure` looks up
-  a name. Add new connectors there.
+  `configure` and each connector's sub-app (BatBase: `batbase_cli.py`)
+  share the Typer `app` built by `cellpy_connectors.cli.build_app()`
+- Connectors register a `ConnectorSpec` through the
+  `cellpy_connectors.connectors` entry-point group (BatBase included);
+  `cli.build_app()` mounts each spec's optional CLI. Add a connector with an
+  entry point, not by editing `cli.py` (#49; README "Adding a connector").
 - Live smoke tests against BatBase are manual (local dev server on
   `http://localhost:8000` with `--anonymous`); the pytest suite is offline.
 

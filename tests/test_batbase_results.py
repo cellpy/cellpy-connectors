@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from cellpy_connectors import cli
+from cellpy_connectors import batbase_cli, cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase_results import (
     CellpyTargetSpec,
@@ -166,7 +166,7 @@ def test_auth_errors_are_raised(tmp_path):
 def test_cli_process_reports_each_test_and_fails_if_one_failed(monkeypatch, tmp_path):
     (tmp_path / "a.csv").write_text("x")
     client = FakeClient({7: _row(_file(str(tmp_path / "a.csv"))), 8: _row()})
-    monkeypatch.setattr(cli, "_client", lambda url, anonymous, scope: client)
+    monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
     # process_test binds its loader at definition time; wrap the function the CLI imports.
     import cellpy_connectors.batbase_results as results
 
@@ -407,7 +407,7 @@ def test_cli_targets_from_stdin_and_effective_loader(monkeypatch, tmp_path):
         "effective_instrument_loader": "pec_csv",
     }
     client = FakeClient({7: _row(row)})
-    monkeypatch.setattr(cli, "_client", lambda url, anonymous, scope: client)
+    monkeypatch.setattr(batbase_cli, "_client", lambda url, anonymous, scope: client)
     import cellpy_connectors.batbase_results as results
 
     original = results.process_test
@@ -446,7 +446,7 @@ def test_cli_targets_from_stdin_and_effective_loader(monkeypatch, tmp_path):
 )
 def test_cli_target_usage_errors_exit_2_before_load(monkeypatch, tmp_path, payload, message):
     called = []
-    monkeypatch.setattr(cli, "_client", lambda *a, **k: called.append("client") or FakeClient({}))
+    monkeypatch.setattr(batbase_cli, "_client", lambda *a, **k: called.append("client") or FakeClient({}))
     target_file = tmp_path / "targets.json"
     target_file.write_text(payload)
     from tests._text import plain
@@ -464,7 +464,7 @@ def test_cli_unreadable_targets_exit_2(monkeypatch, tmp_path):
     from tests._text import plain
 
     called = []
-    monkeypatch.setattr(cli, "_client", lambda *a, **k: called.append("client"))
+    monkeypatch.setattr(batbase_cli, "_client", lambda *a, **k: called.append("client"))
     missing = tmp_path / "missing.json"
     outcome = CliRunner().invoke(
         cli.app,

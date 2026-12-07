@@ -2,6 +2,18 @@
 
 Subclasses implement endpoints. This class owns the session, timeouts,
 retry on idempotent GETs, and the exception mapping.
+
+Authentication is a hook, so token-based connectors reuse one request path:
+
+- `ApiClientBase.auth_headers` adds headers (e.g. a bearer token) to every request.
+- `ApiClientBase.refresh_auth` is called on a 401; returning ``True`` sends
+  the request once more with fresh `auth_headers`.
+- `ApiClientBase.raise_for_status` maps HTTP errors to connector errors;
+  override it for connector-specific messages.
+
+Requests never leave ``base_url``: a path or absolute URL that resolves to
+another origin or outside the base path raises `ConnectorError`, so auth
+headers are not sent elsewhere.
 """
 
 from __future__ import annotations
@@ -47,23 +59,70 @@ class ApiClientBase:
         self.timeout = timeout
         self.session = session if session is not None else _new_session()
 
+    # -- hooks for subclasses ---------------------------------------------
+    def auth_headers(self) -> dict[str, str]:
+        """Headers that authenticate one request. Called before every send."""
+        return {}
+
+    def refresh_auth(self) -> bool:
+        """Called once after a 401. Return ``True`` to retry with new `auth_headers`."""
+        return False
+
+    def raise_for_status(self, response: requests.Response, method: str, url: str) -> requests.Response:
+        """Return ``response`` when it succeeded, else raise a connector error.
+
+        401 and 403 become ``ConnectorAuthError``, other HTTP errors
+        ``ConnectorError``; both carry ``status_code``.
+        """
+        status = response.status_code
+        if status in (401, 403):
+            snippet = (response.text or "").strip()[:200]
+            detail = f" {snippet}" if snippet else ""
+            raise ConnectorAuthError(
+                f"Credentials rejected by {response.url} ({status}).{detail}",
+                status_code=status,
+            )
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            raise ConnectorError(f"HTTP {status} from {response.url}", status_code=status) from exc
+        return response
+
+    # -- transport ----------------------------------------------------------
+    def url_for(self, path: str) -> str:
+        """Absolute URL for ``path`` under ``base_url``. Refuses anything outside it."""
+        url = urljoin(self.base_url, path.lstrip("/"))
+        if not url.startswith(self.base_url):
+            raise ConnectorError(f"Refusing to request {url}: it is outside {self.base_url}")
+        return url
+
     def request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         """Send ``method`` to ``path`` under ``base_url``.
 
-        401 and 403 become ``ConnectorAuthError``. Other HTTP errors and
-        network failures become ``ConnectorError``. POST is not retried.
+        Adds `auth_headers`; on a 401 asks `refresh_auth` once and retries if
+        it says so. Errors are mapped by `raise_for_status`; network failures
+        become ``ConnectorError``. POST is not retried by the session.
         """
-        url = urljoin(self.base_url, path.lstrip("/"))
+        url = self.url_for(path)
         kwargs.setdefault("timeout", self.timeout)
-        try:
-            response = self.session.request(method, url, **kwargs)
-        except requests.RequestException as exc:
-            raise ConnectorError(f"Request to {url} failed: {exc}") from exc
-        return _raise_for_status(response)
+        headers = dict(kwargs.pop("headers", None) or {})
+        response = self._send(method, url, headers, kwargs)
+        if response.status_code == 401 and self.refresh_auth():
+            response = self._send(method, url, headers, kwargs)
+        return self.raise_for_status(response, method, url)
 
     def check_connection(self) -> requests.Response:
         """GET ``health_path``. Raises the same errors as ``request``."""
         return self.request("GET", self.health_path)
+
+    def _send(self, method: str, url: str, headers: dict[str, str], kwargs: dict[str, Any]) -> requests.Response:
+        merged = {**headers, **self.auth_headers()}
+        if merged:
+            kwargs = {**kwargs, "headers": merged}
+        try:
+            return self.session.request(method, url, **kwargs)
+        except requests.RequestException as exc:
+            raise ConnectorError(f"Request to {url} failed: {exc}") from exc
 
 
 def _new_session() -> requests.Session:
@@ -79,20 +138,3 @@ def _new_session() -> requests.Session:
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     return session
-
-
-def _raise_for_status(response: requests.Response) -> requests.Response:
-    if response.status_code in (401, 403):
-        snippet = (response.text or "").strip()[:200]
-        detail = f" {snippet}" if snippet else ""
-        raise ConnectorAuthError(
-            f"Credentials rejected by {response.url} "
-            f"({response.status_code}).{detail}"
-        )
-    try:
-        response.raise_for_status()
-    except requests.HTTPError as exc:
-        raise ConnectorError(
-            f"HTTP {response.status_code} from {response.url}"
-        ) from exc
-    return response

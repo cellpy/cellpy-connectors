@@ -24,7 +24,7 @@ not production), staging `https://d1-odin-01.ad.ife.no:8500`, production
 | Class | `BatBaseClient(ApiClientBase)`; `health_path = "api/"` |
 | Host | `base_url` arg → `CELLPY_BATBASE_URL` → `http://localhost:8000` |
 | Secrets | `CredentialField`s: `CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET`; keyring service `cellpy-connectors/batbase`, usernames `client_id` / `client_secret` |
-| Registry | `ConnectorSpec("batbase", …)` registered on import; `cli._load_builtin_connectors()` imports the module before `configure` |
+| Registry | `ConnectorSpec("batbase", …, cli=…)` via the `cellpy_connectors.connectors` entry point (#49; was: registered on import) |
 | Token | fetched lazily on first authenticated request; cached in memory; treated stale 60 s before `expires_in`; `clock` injectable for tests |
 | Token POST | sent directly on the session (not via `request()`), so the base's GET-only retry policy is respected and no Bearer header is attached |
 | 401 on API | invalidate token, fetch once more, retry once; second 401/403 → `BatBaseAuthError` |

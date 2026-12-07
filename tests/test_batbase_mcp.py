@@ -66,8 +66,7 @@ def test_clamp_page_size():
 
 
 def test_rate_limit_trips(monkeypatch):
-    session_mod._RATE.clear()
-    monkeypatch.setattr(session_mod, "RATE_LIMIT_PER_MINUTE", 2)
+    monkeypatch.setattr(session_mod, "_LIMITER", session_mod.RateLimiter(limit=2))
     check_rate_limit("tok")
     check_rate_limit("tok")
     with pytest.raises(McpAuthError):
@@ -75,7 +74,7 @@ def test_rate_limit_trips(monkeypatch):
 
 
 def test_client_for_uses_access_token(monkeypatch):
-    session_mod._RATE.clear()
+    monkeypatch.setattr(session_mod, "_LIMITER", session_mod.RateLimiter())
     client = client_for({"Authorization": "Bearer static-1"}, base_url="http://example.test")
     assert isinstance(client, BatBaseClient)
     assert client._static_token == "static-1"

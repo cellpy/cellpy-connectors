@@ -10,5 +10,12 @@ must not share the web process or import cellpy.
 `BatBaseClient`. Sibling process for gunicorn, mod_wsgi, and Docker (see
 `docs/batbase-mcp.md`).
 
+**Rate limit (#47):** `session.RateLimiter`, 60 calls per minute per token
+(hashed; calls without a token share one budget), fixed windows. Thread-safe;
+each check drops buckets whose window has ended, so memory is bounded by the
+tokens seen in the last minute. Over budget → `McpAuthError` → MCP tool error.
+Tools and the entry point are covered by `tests/test_batbase_mcp_tools.py`
+(called as registered functions with `ctx=None`; `client_for` faked).
+
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).

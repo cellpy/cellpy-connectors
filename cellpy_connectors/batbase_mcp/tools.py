@@ -113,7 +113,10 @@ def _list_page(
             rows, meta = _page(client.get(endpoint, page=api_page, **filters))
         except ConnectorError as exc:
             # DRF PageNumberPagination 404s on pages past the end ("Invalid page").
-            if exc.status_code == 404 and (collected or page > 1 or api_page > 1):
+            # Only swallow when we already moved past BatBase API page 1 (or have
+            # rows); a 404 on API page 1 is a real failure even if logical page>1
+            # still maps there via skip (page_size < BATBASE_API_PAGE_SIZE).
+            if exc.status_code == 404 and (collected or api_page > 1):
                 more_after = False
                 break
             raise

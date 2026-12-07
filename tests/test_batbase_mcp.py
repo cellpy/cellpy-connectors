@@ -184,6 +184,7 @@ def test_list_page_past_end_returns_empty_not_error():
                 "results": rows,
             }
 
+    # page=3, page_size=5 → BatBase API page 2 → past-end 404 → empty.
     items, meta = tools_mod._list_page(_Client(), "cell", page=3, page_size=5)
     assert items == []
     assert meta["next"] is False
@@ -203,6 +204,23 @@ def test_list_page_past_end_returns_empty_not_error():
     wide, meta_wide = tools_mod._list_page(_Partial(), "cell", page=1, page_size=20)
     assert [c["id"] for c in wide] == list(range(1, 11))
     assert meta_wide["next"] is False
+
+
+def test_list_page_api_page_one_404_still_raises():
+    """Logical page>1 can still hit BatBase page 1; a real 404 must surface."""
+    pytest.importorskip("mcp")
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+    from cellpy_connectors.errors import ConnectorError
+
+    class _Boom:
+        def get(self, endpoint: str, **params: Any):
+            assert int(params.get("page", 1)) == 1
+            raise ConnectorError("No Cell matches the given query.", status_code=404)
+
+    with pytest.raises(ConnectorError) as exc:
+        # page=2, page_size=5 → start=5 → still BatBase API page 1 with skip.
+        tools_mod._list_page(_Boom(), "cell", page=2, page_size=5)
+    assert exc.value.status_code == 404
 
 
 def test_project_ref_keeps_null_and_reads_assigned():

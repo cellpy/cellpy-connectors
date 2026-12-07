@@ -34,7 +34,6 @@ class _Resp:
             raise RuntimeError(f"HTTP {self.status_code}")
 
 
-
 class _FakeSession:
     def __init__(self, routes: dict[str, Any]):
         self.routes = routes
@@ -112,14 +111,77 @@ def test_bb_list_projects_via_fake_client():
             "api/project": {
                 "count": 1,
                 "next": None,
-                "results": [{"id": 7, "project_name": "SAL"}],
+                # BatBase ProjectSerializer uses pk + project_name (not id/name).
+                "results": [{"pk": 7, "project_name": "SAL"}],
             }
         }
     )
     client = BatBaseClient("http://example.test", anonymous=True, session=fake)
     items, meta = tools_mod._page(client.get("project"))
-    assert items[0]["id"] == 7
+    assert tools_mod._entity_id(items[0]) == 7
+    assert tools_mod._project_summary(items[0]) == {"id": 7, "name": "SAL"}
     assert meta["count"] == 1
+
+
+def test_page_honors_page_size_cap():
+    """BatBase PAGE_SIZE is fixed at 10; MCP must truncate to the tool page_size."""
+    pytest.importorskip("mcp")
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+
+    payload = {
+        "count": 100,
+        "next": "http://example.test/api/cell/?page=2",
+        "results": [{"id": i, "name": f"c{i}", "project": 10} for i in range(1, 11)],
+    }
+    items, meta = tools_mod._page(payload, page_size=5)
+    assert len(items) == 5
+    assert meta["next"] is True
+    assert [c["id"] for c in items] == [1, 2, 3, 4, 5]
+
+
+def test_project_ref_keeps_null_and_reads_assigned():
+    pytest.importorskip("mcp")
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+
+    assert tools_mod._project_ref({"id": 1, "project": None}) is None
+    assert tools_mod._project_ref({"id": 2, "project": 10}) == 10
+    assert tools_mod._project_ref({"id": 3, "project": {"pk": 10}}) == 10
+    assert tools_mod._project_ref({"id": 4, "project_id": 12}) == 12
+
+
+def test_run_raises_tool_error_with_is_error_path(monkeypatch):
+    pytest.importorskip("mcp")
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+    from cellpy_connectors.errors import ConnectorError
+
+    class _Boom:
+        pass
+
+    def fake_client_for(_headers=None, **_kwargs):
+        return _Boom()
+
+    monkeypatch.setattr(tools_mod, "client_for", fake_client_for)
+    monkeypatch.setattr(tools_mod, "audit", lambda *a, **k: None)
+
+    def boom(_client):
+        raise ConnectorError("BatBase refused GET http://x/api/cell/9/ (404): Not found.")
+
+    with pytest.raises(ToolError) as exc:
+        tools_mod._run("bb_get_cell", None, {"id": 9}, boom)
+    assert "404" in str(exc.value)
+    assert "Not found" in str(exc.value)
+
+
+def test_public_error_message_is_capped():
+    pytest.importorskip("mcp")
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+
+    long = "x" * (tools_mod._ERROR_MESSAGE_MAX + 50)
+    out = tools_mod._public_error_message(RuntimeError(long))
+    assert len(out) <= tools_mod._ERROR_MESSAGE_MAX + 1
+    assert out.endswith("…")
 
 
 def test_package_sources_do_not_import_cellpy():

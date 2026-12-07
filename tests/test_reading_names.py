@@ -12,8 +12,10 @@ from typer.testing import CliRunner
 from cellpy_connectors import cli
 from cellpy_connectors.batbase_results import process_test
 from cellpy_connectors.reading_names import (
+    ReadingNames,
     ReadingNamesError,
     ReadingOptions,
+    ReadingRule,
     checkup_supports,
     extract_checkup_readings,
     load_reading_names_arg,
@@ -84,11 +86,11 @@ def test_parse_reading_name_list_and_json(tmp_path):
     payload = parse_reading_names_json(
         json.dumps({"7": [{"reading": "capacity", "rate": "c4", "name": "capacity_c4"}]})
     )
-    assert payload[7][0]["rate"] == "c4"
+    assert payload.rules_for(7)[0].rate == "c4"
     path = tmp_path / "names.json"
     path.write_text(json.dumps({"9": [{"reading": "capacity", "cycles": "3", "name": "capacity_c3"}]}))
-    assert load_reading_names_arg(str(path))[9][0]["cycles"] == "3"
-    assert load_reading_names_arg("capacity_c20,capacity_1c") == ["capacity_c20", "capacity_1c"]
+    assert load_reading_names_arg(str(path)).rules_for(9)[0].cycles == "3"
+    assert load_reading_names_arg("capacity_c20,capacity_1c") == ReadingNames(names=("capacity_c20", "capacity_1c"))
 
 
 def test_reading_options_from_env(monkeypatch):
@@ -200,7 +202,7 @@ def test_process_dry_run_with_reading_names_posts_nothing(tmp_path):
             Reading("capacity_c4", 64.3, "Ah", 3, "rate"),
             Reading("ocv", 3.6, "V", 5, "rest"),
         ],
-        reading_names=["capacity_c4"],
+        reading_names=ReadingNames(names=("capacity_c4",)),
     )
     assert result.ok
     assert client.posted == []
@@ -265,13 +267,15 @@ def test_process_dry_run_test13311_reading_names_json(tmp_path):
         13311,
         dry_run=True,
         path_map=[("smb://raw", str(TEST13311.parent))],
-        reading_names={
-            13311: [
-                {"reading": "capacity", "rate": "3c4", "name": "capacity_3c4"},
-                {"reading": "capacity", "rate": "c4", "name": "capacity_c4"},
-                {"reading": "capacity", "rate": "c20", "name": "capacity_c20"},
-            ]
-        },
+        reading_names=ReadingNames(
+            by_test={
+                13311: (
+                    ReadingRule(reading="capacity", rate="3c4", name="capacity_3c4"),
+                    ReadingRule(reading="capacity", rate="c4", name="capacity_c4"),
+                    ReadingRule(reading="capacity", rate="c20", name="capacity_c20"),
+                )
+            }
+        ),
         memory=MemoryPolicy(stream_min_mib=None, chunk_rows=None, chunk_min_mib=None),
     )
     assert result.ok, result.error

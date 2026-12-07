@@ -30,6 +30,7 @@ consumer and must not reimplement them.
 | URL scope | requests outside `base_url` are refused, so auth headers never go to another host |
 | Env vars | `CELLPY_<NAME>_…` per connector |
 | Layers | core at the top level; `processing/` connector-neutral, never imports `batbase/` (or the old BatBase paths); one subpackage per connector, `batbase/` for BatBase. Dependencies point one way: connector → processing → core (#45) |
+| Payload types | frozen dataclasses (not pydantic) for structured results and inputs, each with `as_dict()` when it is printed; JSON contracts pinned as text, not as dicts (#43) |
 | Private names | a name used by another module is public in the module that owns it; no `from … import _name` inside the package (#45) |
 | Old paths | `batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`, `batbase_mcp` re-export the public names (and `batbase_results._meta`, used by the BatBase repo's `cellpy_reference_check.py`) |
 

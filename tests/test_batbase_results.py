@@ -220,10 +220,10 @@ def test_target_write_reports_stat_and_raw_inputs(tmp_path):
 
     assert result.ok, result.error
     assert target.read_bytes() == b"cellpy-bytes"
-    assert result.cellpy["written"] is True
-    assert result.cellpy["size"] == target.stat().st_size
-    assert result.cellpy["mtime"]
-    assert result.cellpy["file_format"] == "v9"
+    assert result.cellpy.written is True
+    assert result.cellpy.size == target.stat().st_size
+    assert result.cellpy.mtime
+    assert result.cellpy.file_format == "v9"
     assert result.raw_inputs == [
         {"uri": str(raw), "size": raw.stat().st_size, "mtime": result.raw_inputs[0]["mtime"]}
     ]
@@ -247,7 +247,7 @@ def test_failed_save_keeps_the_old_file_and_skips_the_post(tmp_path):
     assert "disk full" in result.error
     assert target.read_bytes() == b"old"
     assert not any("partial" in path.name for path in tmp_path.iterdir())
-    assert result.cellpy["written"] is False
+    assert result.cellpy.written is False
     assert not client.posted
 
 
@@ -316,8 +316,8 @@ def test_dry_run_with_target_writes_and_posts_nothing(tmp_path):
     client = FakeClient({7: _row(_file(str(raw)))})
     result = _process(tmp_path, client, cellpy_target=str(target), dry_run=True, save=_save_bytes(b"new"))
     assert result.ok, result.error
-    assert result.cellpy["written"] is False
-    assert result.cellpy["size"] is None
+    assert result.cellpy.written is False
+    assert result.cellpy.size is None
     assert not target.exists()
     assert not client.posted
     assert result.readings
@@ -330,7 +330,7 @@ def test_mixed_batch_without_a_target_posts_and_leaves_cellpy_null(tmp_path):
     target = tmp_path / "out.cellpy"
     with_target = _process(tmp_path, client, cellpy_target=str(target), save=_save_bytes(b"new"))
     without = _process(tmp_path, client, test_id=8)
-    assert with_target.ok and with_target.cellpy["written"] is True
+    assert with_target.ok and with_target.cellpy.written is True
     assert without.ok and without.cellpy is None
     assert [posted[0] for posted in client.posted] == ["test-observation/bulk", "test-observation/bulk"]
 
@@ -348,7 +348,7 @@ def test_uri_target_uses_the_path_map(tmp_path):
     )
     assert result.ok, result.error
     assert (tmp_path / "out.cellpy").read_bytes() == b"mapped"
-    assert result.cellpy["target"] == "smb://share/out.cellpy"
+    assert result.cellpy.target == "smb://share/out.cellpy"
 
 
 def test_post_failure_after_a_write_keeps_written_true(tmp_path):
@@ -358,7 +358,7 @@ def test_post_failure_after_a_write_keeps_written_true(tmp_path):
     client = FakeClient({7: _row(_file(str(raw)))}, fail_post=RuntimeError("post failed"))
     result = _process(tmp_path, client, cellpy_target=str(target), save=_save_bytes(b"kept"))
     assert not result.ok
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert target.read_bytes() == b"kept"
 
 
@@ -614,8 +614,8 @@ def test_create_loads_full_cell_manifest_including_siblings(tmp_path):
     ]
     assert [item["uri"] for item in result.raw_inputs] == [owner_uri, sibling_uri]
     assert target.read_bytes() == b"campaign:Test13310.csv+Test13311.csv"
-    assert result.cellpy["written"] is True
-    assert result.cellpy["size"] == target.stat().st_size
+    assert result.cellpy.written is True
+    assert result.cellpy.size == target.stat().st_size
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted(
         [owner_raw.name, sibling_raw.name, target.name]
     )
@@ -757,7 +757,7 @@ def test_streamed_dry_run_writes_and_posts_nothing(tmp_path):
     result, client, target = _streamed_create(tmp_path, streaming, dry_run=True)
     assert result.ok, result.error
     assert result.readings
-    assert result.cellpy["written"] is False
+    assert result.cellpy.written is False
     assert not target.parent.exists()
     assert not streaming.builds[0][2].exists()
     assert not client.posted
@@ -807,7 +807,7 @@ def test_streamed_target_outside_root_is_refused_before_building(tmp_path):
 def test_streamed_post_failure_after_a_write_keeps_written_true(tmp_path):
     result, _client, target = _streamed_create(tmp_path, FakeStreaming(), fail_post=RuntimeError("post failed"))
     assert not result.ok
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert target.read_bytes() == b"campaign:Test1.csv+Test2.csv"
 
 
@@ -911,7 +911,7 @@ def test_streamed_readings_tests_posts_owner_and_companions(tmp_path):
         stamp=lambda p, m: None,
     )
     assert result.ok, result.error
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert result.readings == [
         {
             "experiment": 10,
@@ -980,7 +980,7 @@ def test_owner_post_failure_still_posts_companion_readings(tmp_path):
     )
     assert not result.ok
     assert "owner post rejected" in result.error
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert len(result.companion_results) == 1
     assert result.companion_results[0].ok
     assert result.companion_results[0].answer is not None
@@ -1023,7 +1023,7 @@ def test_companion_extract_failure_does_not_fail_owner_or_other_companions(tmp_p
         stamp=lambda p, m: None,
     )
     assert result.ok, result.error
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert target.is_file()
     by_id = {c.test_id: c for c in result.companion_results}
     assert not by_id[11].ok and "corrupt step table" in by_id[11].error
@@ -1124,7 +1124,7 @@ def test_soc_is_added_with_the_nominal_capacity_and_its_unit(tmp_path, monkeypat
     assert result.ok, result.error
     # One test loaded in memory: nothing to carry across.
     assert calls == [("cell", {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute"})]
-    assert result.soc == {
+    assert result.soc.as_dict() == {
         "added": True,
         "nominal": "64.0 Ah",
         "carry_across_tests": False,
@@ -1135,7 +1135,7 @@ def test_soc_is_added_with_the_nominal_capacity_and_its_unit(tmp_path, monkeypat
             "reason": "this cellpy has no add_soc(reanchor=)",
         },
     }
-    assert result.as_dict()["soc"] == result.soc
+    assert result.as_dict()["soc"] == result.soc.as_dict()
 
 
 def test_soc_carry_across_tests_goes_to_add_when_asked(monkeypatch):
@@ -1154,7 +1154,7 @@ def test_soc_carry_across_tests_goes_to_add_when_asked(monkeypatch):
     assert calls == [
         ("built.cellpy", {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute", "carry_across_tests": True})
     ]
-    assert answer == {
+    assert answer.as_dict() == {
         "added": True,
         "nominal": "64.0 Ah",
         "carry_across_tests": True,
@@ -1174,7 +1174,7 @@ def test_soc_is_skipped_without_a_nominal_capacity(tmp_path):
 
     assert result.ok, result.error
     assert calls == []
-    assert result.soc == {"added": False, "reason": "no nominal capacity"}
+    assert result.soc.as_dict() == {"added": False, "reason": "no nominal capacity"}
 
 
 def test_a_failed_soc_is_reported_and_the_file_still_written(tmp_path):
@@ -1196,7 +1196,7 @@ def test_a_failed_soc_is_reported_and_the_file_still_written(tmp_path):
     )
 
     assert result.ok, result.error
-    assert result.soc == {"added": False, "reason": "ValueError: add_soc: summary is empty"}
+    assert result.soc.as_dict() == {"added": False, "reason": "ValueError: add_soc: summary is empty"}
     assert target.read_bytes() == b"cellpy"
     assert client.posted
 
@@ -1208,7 +1208,7 @@ def test_soc_env_turns_it_off(monkeypatch, value):
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC", value)
     assert soc_enabled() is False
     answer = add_soc_columns("cell", {"nominal_capacity": "1 Ah", "nom_cap_specifics": "absolute"}, lambda c, n: None)
-    assert answer == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
+    assert answer.as_dict() == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
 
 
 # --- SoC re-anchoring (jepegit/cellpy#1276) ---------------------------------------------------
@@ -1218,10 +1218,10 @@ _PLAIN = {"nom_cap": "64.0 Ah", "nom_cap_specifics": "absolute", "carry_across_t
 
 
 def test_soc_reanchor_default_is_the_c20_recipe_without_temperature():
-    from cellpy_connectors.batbase_results import DEFAULT_SOC_RPT, soc_reanchor
+    from cellpy_connectors.batbase_results import DEFAULT_SOC_RPT, ReanchorSettings, soc_reanchor
 
     settings = soc_reanchor({})
-    assert settings == {"mode": "rpt", "rpt": DEFAULT_SOC_RPT}
+    assert settings == ReanchorSettings(mode="rpt", rpt=DEFAULT_SOC_RPT)
     assert DEFAULT_SOC_RPT["temperature"] is None
     role = DEFAULT_SOC_RPT["roles"][0]
     assert (role["charge_rate"], role["discharge_rate"]) == ("c20", "c20")
@@ -1249,9 +1249,9 @@ def test_soc_reanchor_default_is_the_c20_recipe_without_temperature():
     ],
 )
 def test_soc_reanchor_reads_the_environment(env, expected):
-    from cellpy_connectors.batbase_results import soc_reanchor
+    from cellpy_connectors.batbase_results import ReanchorSettings, soc_reanchor
 
-    assert soc_reanchor(env) == expected
+    assert soc_reanchor(env) == (None if expected is None else ReanchorSettings(**expected))
 
 
 @pytest.mark.parametrize(
@@ -1285,8 +1285,8 @@ def test_reanchor_is_passed_to_add_with_its_options(monkeypatch):
     answer = add_soc_columns("built.cellpy", _NOMINAL, add, carry_across_tests=True)
 
     assert calls == [{**_PLAIN, "reanchor": "deep_discharge", "reanchor_reference": "previous"}]
-    assert answer["added"] is True
-    assert answer["reanchor"] == {
+    assert answer.as_dict()["added"] is True
+    assert answer.as_dict()["reanchor"] == {
         "mode": "deep_discharge",
         "options": {"reanchor_reference": "previous"},
         "used": True,
@@ -1303,7 +1303,7 @@ def test_a_named_rpt_recipe_goes_to_cellpy_by_name(monkeypatch):
     answer = add_soc_columns("cell", _NOMINAL, lambda target, kwargs: calls.append(kwargs), carry_across_tests=True)
 
     assert calls == [{**_PLAIN, "reanchor": "rpt:lab_45c"}]
-    assert answer["reanchor"] == {"mode": "rpt", "rpt": "lab_45c", "used": True}
+    assert answer.as_dict()["reanchor"] == {"mode": "rpt", "rpt": "lab_45c", "used": True}
 
 
 def test_a_failed_reanchor_still_adds_plain_soc(monkeypatch):
@@ -1321,9 +1321,9 @@ def test_a_failed_reanchor_still_adds_plain_soc(monkeypatch):
     answer = add_soc_columns("cell", _NOMINAL, add, carry_across_tests=True)
 
     assert calls == [{**_PLAIN, "reanchor": "rpt:c20_25c"}, _PLAIN]
-    assert answer["added"] is True
-    assert answer["reanchor"]["used"] is False
-    assert "temperature_mean" in answer["reanchor"]["reason"]
+    assert answer.as_dict()["added"] is True
+    assert answer.as_dict()["reanchor"]["used"] is False
+    assert "temperature_mean" in answer.as_dict()["reanchor"]["reason"]
 
 
 def test_an_old_cellpy_gets_plain_soc(monkeypatch):
@@ -1334,7 +1334,7 @@ def test_an_old_cellpy_gets_plain_soc(monkeypatch):
     answer = add_soc_columns("cell", _NOMINAL, lambda target, kwargs: calls.append(kwargs), carry_across_tests=True)
 
     assert calls == [_PLAIN]
-    assert answer["reanchor"]["reason"] == "this cellpy has no add_soc(reanchor=)"
+    assert answer.as_dict()["reanchor"]["reason"] == "this cellpy has no add_soc(reanchor=)"
 
 
 def test_unreadable_reanchor_settings_still_add_plain_soc(monkeypatch):
@@ -1345,9 +1345,9 @@ def test_unreadable_reanchor_settings_still_add_plain_soc(monkeypatch):
     answer = add_soc_columns("cell", _NOMINAL, lambda target, kwargs: calls.append(kwargs), carry_across_tests=True)
 
     assert calls == [_PLAIN]
-    assert answer["added"] is True
-    assert answer["reanchor"]["mode"] == "invalid"
-    assert "CELLPY_CONNECTORS_SOC_REANCHOR" in answer["reanchor"]["reason"]
+    assert answer.as_dict()["added"] is True
+    assert answer.as_dict()["reanchor"]["mode"] == "invalid"
+    assert "CELLPY_CONNECTORS_SOC_REANCHOR" in answer.as_dict()["reanchor"]["reason"]
 
 
 def test_soc_is_not_added_when_plain_soc_fails_too(monkeypatch):
@@ -1360,18 +1360,18 @@ def test_soc_is_not_added_when_plain_soc_fails_too(monkeypatch):
         raise ValueError("add_soc: summary is empty")
 
     answer = add_soc_columns("cell", _NOMINAL, add)
-    assert answer == {"added": False, "reason": "ValueError: add_soc: summary is empty"}
+    assert answer.as_dict() == {"added": False, "reason": "ValueError: add_soc: summary is empty"}
 
 
 def test_the_default_recipe_is_a_valid_cellpy_rpt():
-    from cellpy_connectors.batbase_results import DEFAULT_SOC_RPT, reanchor_kwargs, reanchor_supported
+    from cellpy_connectors.batbase_results import DEFAULT_SOC_RPT, ReanchorSettings, reanchor_kwargs, reanchor_supported
 
     rpt = pytest.importorskip("cellpy.utils.rpt")
     if not reanchor_supported():
         pytest.skip("cellpy without add_soc(reanchor=)")
     recipe = rpt.ReferencePerformanceTest.from_dict(DEFAULT_SOC_RPT)
     assert recipe.to_dict() == DEFAULT_SOC_RPT
-    kwargs = reanchor_kwargs({"mode": "rpt", "rpt": DEFAULT_SOC_RPT})
+    kwargs = reanchor_kwargs(ReanchorSettings(mode="rpt", rpt=DEFAULT_SOC_RPT))
     assert kwargs["reanchor"] == recipe
 
 

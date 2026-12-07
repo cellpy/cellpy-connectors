@@ -7,7 +7,8 @@ BatBase writes ``{test_id: [rules]}`` for ``--reading-names`` when
 - ``{"reading", "rate", "name", optional "rate_tolerance"}`` — measured C-rate
 
 A comma-separated list of rated names (``capacity_3c4,capacity_c4,capacity_c20``)
-is also accepted for ad-hoc / explorer extract. The rules are applied by
+is also accepted for ad-hoc / explorer extract. Parsing gives a
+`ReadingNames`; its rules are `ReadingRule`s, applied by
 `cellpy_connectors.processing.readings.extract_checkup_readings`.
 """
 
@@ -15,12 +16,43 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cellpy_connectors.processing.readings import ReadingNamesError, expand_cycles, import_rate_token, split_rated_name
+from cellpy_connectors.processing.readings import RULE_KEYS, ReadingNamesError, ReadingRule, split_rated_name
 
-RULE_KEYS = frozenset({"reading", "name", "cycles", "step", "rate", "rate_tolerance"})
+__all__ = [
+    "RULE_KEYS",
+    "ReadingNames",
+    "load_reading_names_arg",
+    "parse_reading_name_list",
+    "parse_reading_names_json",
+    "rules_for_test",
+]
+
+
+@dataclass(frozen=True)
+class ReadingNames:
+    """A ``--reading-names`` value: rules per test id, or rated names for every test.
+
+    Exactly one of ``by_test`` (``{test_id: rules}``) and ``names`` is set.
+    """
+
+    by_test: Mapping[int, tuple[ReadingRule, ...]] | None = None
+    names: tuple[str, ...] | None = None
+
+    def rules_for(self, test_id: int) -> tuple[ReadingRule, ...] | None:
+        """This test's rules, or ``None`` (no rules for it, or a name list)."""
+        return None if self.by_test is None else self.by_test.get(test_id)
+
+    def single_test_rules(self) -> tuple[ReadingRule, ...] | None:
+        """Rules for an extract without a test id: the only test's, else test ``0``'s, else ``None``."""
+        if self.by_test is None:
+            return None
+        if len(self.by_test) == 1:
+            return next(iter(self.by_test.values()))
+        return self.by_test.get(0)
 
 
 def parse_reading_name_list(text: str) -> list[str]:
@@ -36,7 +68,7 @@ def parse_reading_name_list(text: str) -> list[str]:
     return names
 
 
-def parse_reading_names_json(text: str) -> dict[int, list[dict[str, Any]]]:
+def parse_reading_names_json(text: str) -> ReadingNames:
     """Parse BatBase ``{test_id: [rules]}`` JSON."""
     try:
         payload = json.loads(text)
@@ -44,62 +76,23 @@ def parse_reading_names_json(text: str) -> dict[int, list[dict[str, Any]]]:
         raise ReadingNamesError(f"reading-names JSON is invalid: {exc}") from exc
     if not isinstance(payload, dict):
         raise ReadingNamesError("reading-names JSON must be an object of test id → rules")
-    out: dict[int, list[dict[str, Any]]] = {}
+    by_test: dict[int, tuple[ReadingRule, ...]] = {}
     for key, rules in payload.items():
         try:
             test_id = int(key)
         except (TypeError, ValueError) as exc:
             raise ReadingNamesError(f"reading-names key {key!r} is not an integer test id") from exc
-        out[test_id] = _validate_rules(rules, where=f"test {test_id}")
-    return out
+        by_test[test_id] = _rules(rules, where=f"test {test_id}")
+    return ReadingNames(by_test=by_test)
 
 
-def _validate_rules(rules: Any, *, where: str) -> list[dict[str, Any]]:  # noqa: C901 - typed ReadingRule in #43
+def _rules(rules: Any, *, where: str) -> tuple[ReadingRule, ...]:
     if not isinstance(rules, list):
         raise ReadingNamesError(f"{where}: rules must be a list")
-    cleaned: list[dict[str, Any]] = []
-    for n, rule in enumerate(rules, start=1):
-        if not isinstance(rule, Mapping):
-            raise ReadingNamesError(f"{where} rule {n}: must be an object")
-        unknown = sorted(set(rule) - RULE_KEYS)
-        if unknown:
-            raise ReadingNamesError(f"{where} rule {n}: unknown keys {', '.join(unknown)}")
-        reading, name = rule.get("reading"), rule.get("name")
-        if not isinstance(reading, str) or not reading:
-            raise ReadingNamesError(f"{where} rule {n}: 'reading' must be a non-empty string")
-        if not isinstance(name, str) or not name:
-            raise ReadingNamesError(f"{where} rule {n}: 'name' must be a non-empty string")
-        cycles, step, rate = rule.get("cycles"), rule.get("step"), rule.get("rate")
-        if cycles is not None and step is not None:
-            raise ReadingNamesError(f"{where} rule {n}: give either 'cycles' or 'step', not both")
-        # Allow name-only when the name itself carries a rate token.
-        if cycles is None and step is None and rate is None and split_rated_name(name) is None:
-            raise ReadingNamesError(f"{where} rule {n}: give 'cycles', 'step', or 'rate'")
-        if cycles is not None:
-            expand_cycles(cycles)  # validate
-        if step is not None and (
-            not isinstance(step, int) or isinstance(step, bool) or step < 1
-        ):
-            raise ReadingNamesError(f"{where} rule {n}: 'step' must be a step number from 1")
-        if rate is not None:
-            rate_token = import_rate_token()
-            if rate_token.parse_rate_token(rate) is None:
-                raise ReadingNamesError(
-                    f"{where} rule {n}: 'rate' must be a reduced token such as c4, 1c or 3c4"
-                )
-        tolerance = rule.get("rate_tolerance")
-        if tolerance is not None:
-            if rate is None and split_rated_name(name) is None:
-                raise ReadingNamesError(f"{where} rule {n}: 'rate_tolerance' needs a 'rate'")
-            if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
-                raise ReadingNamesError(f"{where} rule {n}: 'rate_tolerance' must be a number")
-            if float(tolerance) <= 0:
-                raise ReadingNamesError(f"{where} rule {n}: 'rate_tolerance' must be greater than 0")
-        cleaned.append(dict(rule))
-    return cleaned
+    return tuple(ReadingRule.from_mapping(rule, where=f"{where} rule {n}") for n, rule in enumerate(rules, start=1))
 
 
-def load_reading_names_arg(text: str) -> dict[int, list[dict[str, Any]]] | list[str]:
+def load_reading_names_arg(text: str) -> ReadingNames:
     """CLI ``--reading-names`` value: JSON file, JSON object, or comma-separated names."""
     path = Path(text)
     if path.is_file():
@@ -110,16 +103,14 @@ def load_reading_names_arg(text: str) -> dict[int, list[dict[str, Any]]] | list[
     # Missing path that looks like a file → clear error.
     if "/" in text or text.endswith(".json") or "\\" in text:
         raise ReadingNamesError(f"reading-names file not found: {text}")
-    return parse_reading_name_list(text)
+    return ReadingNames(names=tuple(parse_reading_name_list(text)))
 
 
 def rules_for_test(
-    reading_names: dict[int, list[dict[str, Any]]] | list[str] | None,
+    reading_names: ReadingNames | None,
     test_id: int,
-) -> tuple[list[dict[str, Any]] | None, list[str] | None]:
-    """Pick this test's rules or the shared name list from a ``--reading-names`` value."""
+) -> tuple[tuple[ReadingRule, ...] | None, tuple[str, ...] | None]:
+    """This test's rules, or the shared name list, from a ``--reading-names`` value."""
     if reading_names is None:
         return None, None
-    if isinstance(reading_names, list):
-        return None, list(reading_names)
-    return reading_names.get(test_id), None
+    return reading_names.rules_for(test_id), reading_names.names

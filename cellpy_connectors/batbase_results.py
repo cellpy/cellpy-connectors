@@ -21,8 +21,8 @@ from cellpy_connectors.batbase.metadata import GET_META_KEYS, cell_metadata
 from cellpy_connectors.batbase.processing import ProcessResult, process_test
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.cellmeta import IDENTITY_META_KEYS, CellMetadata, apply_cell_meta
-from cellpy_connectors.processing.files import V9_META_JSON, stamp_meta_document, write_cellpy
-from cellpy_connectors.processing.ingest import CellpyTargetSpec, IngestMode, plan_ingest, stamps_match
+from cellpy_connectors.processing.files import V9_META_JSON, CellpyWriteInfo, stamp_meta_document, write_cellpy
+from cellpy_connectors.processing.ingest import CellpyTargetSpec, IngestInfo, IngestMode, plan_ingest, stamps_match
 from cellpy_connectors.processing.memory import (
     CHUNK_MIN_MIB_ENV_VAR,
     CHUNK_ROWS_ENV_VAR,
@@ -61,6 +61,9 @@ from cellpy_connectors.processing.soc import (
     SOC_REANCHOR_OPTIONS,
     SOC_REANCHOR_OPTIONS_ENV_VAR,
     SOC_RPT_ENV_VAR,
+    ReanchorNote,
+    ReanchorSettings,
+    SocReport,
     add_soc_columns,
     reanchor_kwargs,
     reanchor_label,
@@ -102,12 +105,17 @@ __all__ = [
     "WHAT_CHOICES",
     "CellMetadata",
     "CellpyTargetSpec",
+    "CellpyWriteInfo",
     "FilesTarget",
+    "IngestInfo",
     "IngestMode",
     "MemoryPolicy",
     "ProcessResult",
     "ProcessingError",
     "ReadResult",
+    "ReanchorNote",
+    "ReanchorSettings",
+    "SocReport",
     "_meta",
     "add_soc_columns",
     "apply_cell_meta",

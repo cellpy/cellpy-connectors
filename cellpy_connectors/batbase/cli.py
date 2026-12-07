@@ -230,8 +230,8 @@ def batbase_process(
                 values = ", ".join(f"{r['name']}={r['value']:.6g} {r['unit']}" for r in item.readings) or "no readings"
                 action = "would post" if dry_run else "posted"
                 wrote = ""
-                if item.cellpy and item.cellpy.get("written"):
-                    wrote = f" wrote {item.cellpy['path']}"
+                if item.cellpy and item.cellpy.written:
+                    wrote = f" wrote {item.cellpy.path}"
                 typer.echo(f"test {item.test_id}: {action} {values}{wrote}")
             else:
                 typer.echo(f"test {item.test_id}: {item.error}", err=True)
@@ -289,21 +289,17 @@ def batbase_extract(
         raise typer.Exit(code=2)
 
     rules, names = (None, None)
-    if isinstance(names_arg, list):
-        names = names_arg
-    elif isinstance(names_arg, dict):
-        # File-only extract: use the first test's rules, or a single-key map.
-        if len(names_arg) == 1:
-            rules = next(iter(names_arg.values()))
-        else:
-            # Prefer rules keyed 0 if present; else require a one-test map.
-            rules = names_arg.get(0)
-            if rules is None:
-                typer.echo(
-                    "reading-names JSON has several test ids; pass a one-test map or a name list",
-                    err=True,
-                )
-                raise typer.Exit(code=2)
+    if names_arg is not None and names_arg.names is not None:
+        names = names_arg.names
+    elif names_arg is not None:
+        # File-only extract: a one-test map's rules, else test 0's.
+        rules = names_arg.single_test_rules()
+        if rules is None:
+            typer.echo(
+                "reading-names JSON has several test ids; pass a one-test map or a name list",
+                err=True,
+            )
+            raise typer.Exit(code=2)
 
     try:
         if path.suffix.lower() == ".cellpy" or path.name.endswith(".cellpy"):

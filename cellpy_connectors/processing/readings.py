@@ -31,9 +31,9 @@ def _default_extract(cell):
 
 def bound_extract(
     *,
-    rules: list[dict[str, Any]] | None,
-    names: list[str] | None,
-    options: Any,
+    rules: Sequence[ReadingRule] | None,
+    names: Sequence[str] | None,
+    options: ReadingOptions | None,
 ) -> Callable[[Any], Any]:
     """Build the extract callable for one test's reading-name rules / options."""
     def extract(cell):
@@ -174,6 +174,104 @@ def expand_cycles(spec: str) -> list[int]:
     return cycles
 
 
+#: Keys a reading rule may have (the `ReadingRule` fields).
+RULE_KEYS = frozenset({"reading", "name", "cycles", "step", "rate", "rate_tolerance"})
+
+_CAPACITIES = frozenset({"capacity", "charge_capacity"})
+
+
+@dataclass(frozen=True)
+class ReadingRule:
+    """Which reading to post under which name.
+
+    ``reading`` is a ``checkup_readings`` name (``capacity``, ``ocv``, …);
+    ``name`` the name to post it as. The cycle comes from ``cycles`` (a
+    selector such as ``"2-4,10"``; the last cycle is used) or ``step``, which
+    win over a rate; otherwise from ``rate`` (a reduced token such as ``c4``),
+    or from the token in a rated ``name`` (``capacity_c4``). Build one from
+    untrusted input with `from_mapping`, which checks all of this.
+    """
+
+    reading: str
+    name: str
+    cycles: str | None = None
+    step: int | None = None
+    rate: str | None = None
+    rate_tolerance: float | None = None
+
+    @classmethod
+    def from_mapping(cls, rule: Any, *, where: str) -> ReadingRule:
+        """Check one rule object; ``where`` (e.g. ``"test 5 rule 1"``) starts each error."""
+        if not isinstance(rule, Mapping):
+            raise ReadingNamesError(f"{where}: must be an object")
+        unknown = sorted(set(rule) - RULE_KEYS)
+        if unknown:
+            raise ReadingNamesError(f"{where}: unknown keys {', '.join(unknown)}")
+        reading, name = rule.get("reading"), rule.get("name")
+        if not isinstance(reading, str) or not reading:
+            raise ReadingNamesError(f"{where}: 'reading' must be a non-empty string")
+        if not isinstance(name, str) or not name:
+            raise ReadingNamesError(f"{where}: 'name' must be a non-empty string")
+        cycles, step, rate = rule.get("cycles"), rule.get("step"), rule.get("rate")
+        _check_selector(cycles, step, rate, name, where)
+        tolerance = rule.get("rate_tolerance")
+        if tolerance is not None:
+            _check_tolerance(tolerance, rate, name, where)
+        return cls(
+            reading=reading,
+            name=name,
+            cycles=cycles,
+            step=step,
+            rate=rate,
+            rate_tolerance=None if tolerance is None else float(tolerance),
+        )
+
+    @classmethod
+    def rated(cls, name: str) -> ReadingRule:
+        """The rule for a rated name such as ``capacity_c4``; raises when it is not one."""
+        parsed = split_rated_name(name)
+        if parsed is None:
+            raise ReadingNamesError(f"Not a rated reading name: {name!r}")
+        base, token = parsed
+        return cls(reading=base, name=name, rate=token)
+
+    @property
+    def picks_cycle(self) -> bool:
+        """True when ``cycles`` or ``step`` chooses the cycle (not a rate)."""
+        return self.cycles is not None or self.step is not None
+
+    @property
+    def effective_rate(self) -> str | None:
+        """``rate``, else the token of a rated ``name``."""
+        if self.rate is not None:
+            return self.rate
+        parsed = split_rated_name(self.name)
+        return parsed[1] if parsed else None
+
+
+def _check_selector(cycles: Any, step: Any, rate: Any, name: str, where: str) -> None:
+    if cycles is not None and step is not None:
+        raise ReadingNamesError(f"{where}: give either 'cycles' or 'step', not both")
+    # Allow name-only when the name itself carries a rate token.
+    if cycles is None and step is None and rate is None and split_rated_name(name) is None:
+        raise ReadingNamesError(f"{where}: give 'cycles', 'step', or 'rate'")
+    if cycles is not None:
+        expand_cycles(cycles)  # validate
+    if step is not None and (not isinstance(step, int) or isinstance(step, bool) or step < 1):
+        raise ReadingNamesError(f"{where}: 'step' must be a step number from 1")
+    if rate is not None and import_rate_token().parse_rate_token(rate) is None:
+        raise ReadingNamesError(f"{where}: 'rate' must be a reduced token such as c4, 1c or 3c4")
+
+
+def _check_tolerance(tolerance: Any, rate: Any, name: str, where: str) -> None:
+    if rate is None and split_rated_name(name) is None:
+        raise ReadingNamesError(f"{where}: 'rate_tolerance' needs a 'rate'")
+    if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
+        raise ReadingNamesError(f"{where}: 'rate_tolerance' must be a number")
+    if float(tolerance) <= 0:
+        raise ReadingNamesError(f"{where}: 'rate_tolerance' must be greater than 0")
+
+
 def _cycle_from_step(steps, step: int) -> int | None:
     if steps is None or getattr(steps, "empty", True):
         return None
@@ -215,120 +313,108 @@ def _filter_base(readings, base: str) -> list:
     return [r for r in readings if r.name == base]
 
 
-def extract_checkup_readings(  # noqa: C901 - typed rules in #43
+def extract_checkup_readings(
     cell,
     *,
-    rules: Sequence[Mapping[str, Any]] | None = None,
+    rules: Sequence[ReadingRule] | None = None,
     names: Sequence[str] | None = None,
     options: ReadingOptions | None = None,
 ) -> list:
-    """Run ``checkup_readings`` with BatBase reading-name rules or a name list.
+    """Run ``checkup_readings`` with reading rules or a list of rated names.
 
     With neither ``rules`` nor ``names``, behaviour matches today's default
     (only ``ReadingOptions`` knobs such as ``cycle_policy`` are passed when set).
+    Rules that pick a cycle (``cycles`` / ``step``) run one ``checkup_readings``
+    call each; rated rules and ``names`` share one ``rates=`` call. One reading
+    per posted name is returned, capacities first, then dc_resistance, then ocv.
     """
     checkup = _import_checkup()
     kwargs = _checkup_kwargs(options)
     rule_list = list(rules or [])
-    name_list = list(names or [])
-
-    if not rule_list and not name_list:
+    if not rule_list and not names:
         return checkup(cell, **kwargs)
 
-    cycle_rules: list[dict[str, Any]] = []
-    rate_rules: list[dict[str, Any]] = []
+    cycle_rules = [rule for rule in rule_list if rule.picks_cycle]
+    rate_rules = [rule for rule in rule_list if not rule.picks_cycle]
+    for rule in rate_rules:
+        if rule.effective_rate is None:
+            raise ReadingNamesError(f"Rule has no cycles, step, or rate: {rule!r}")
+    rate_rules += [ReadingRule.rated(name) for name in names or []]
 
-    for rule in rule_list:
-        item = dict(rule)
-        if item.get("cycles") is not None or item.get("step") is not None:
-            cycle_rules.append(item)
-        else:
-            rate = item.get("rate")
-            if rate is None:
-                parsed = split_rated_name(item.get("name"))
-                if parsed is None:
-                    raise ReadingNamesError(f"Rule has no cycles, step, or rate: {item!r}")
-                item["rate"] = parsed[1]
-            rate_rules.append(item)
+    collected, capacity_posted = _cycle_rule_readings(cell, checkup, kwargs, cycle_rules)
+    if rate_rules:
+        collected += _rate_rule_readings(cell, checkup, kwargs, rate_rules, capacity_posted)
+    else:
+        # Still want ocv / dc_resistance from the default cycle choice once.
+        collected += [r for r in checkup(cell, **kwargs) if _is_default_extra(r, capacity_posted)]
+    return _one_per_name(collected)
 
-    for name in name_list:
-        parsed = split_rated_name(name)
-        if parsed is None:
-            raise ReadingNamesError(f"Not a rated reading name: {name!r}")
-        base, token = parsed
-        rate_rules.append({"reading": base, "rate": token, "name": name})
 
+def _is_default_extra(reading, capacity_posted: bool) -> bool:
+    """ocv / dc_resistance, and an unrated capacity unless a named one was posted."""
+    return reading.name in {"ocv", "dc_resistance"} or (reading.name in _CAPACITIES and not capacity_posted)
+
+
+def _cycle_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[ReadingRule]) -> tuple[list, bool]:
+    """Readings for rules that pick a cycle; also whether a capacity was posted."""
     collected: list = []
-    rated_capacity_posted = False
-
-    for rule in cycle_rules:
+    capacity_posted = False
+    # Explicit cycle: do not pass cycle_policy (cycle wins in cellpy anyway).
+    cycle_kwargs = {k: v for k, v in kwargs.items() if k != "cycle_policy"}
+    for rule in rules:
         chosen: int | None
-        if rule.get("cycles") is not None:
-            cycles = expand_cycles(str(rule["cycles"]))
+        if rule.cycles is not None:
+            cycles = expand_cycles(str(rule.cycles))
             if not cycles:
                 continue
             chosen = cycles[-1]
         else:
-            chosen = _cycle_from_step(getattr(getattr(cell, "data", None), "steps", None), int(rule["step"]))
+            assert rule.step is not None, "picks_cycle"
+            chosen = _cycle_from_step(getattr(getattr(cell, "data", None), "steps", None), int(rule.step))
             if chosen is None:
                 continue
-        # Explicit cycle: do not pass cycle_policy (cycle wins in cellpy anyway).
-        cycle_kwargs = {k: v for k, v in kwargs.items() if k != "cycle_policy"}
-        one = checkup(cell, cycle=chosen, **cycle_kwargs)
-        matches = _filter_base(one, rule["reading"])
-        for reading in matches:
-            collected.append(_rename_reading(reading, rule["name"]))
-            if rule["reading"] in {"capacity", "charge_capacity"}:
-                rated_capacity_posted = True
+        for reading in _filter_base(checkup(cell, cycle=chosen, **cycle_kwargs), rule.reading):
+            collected.append(_rename_reading(reading, rule.name))
+            if rule.reading in _CAPACITIES:
+                capacity_posted = True
+    return collected, capacity_posted
 
-    if rate_rules:
-        _require_rates()
-        rates_arg: list[Any] = []
-        want: dict[tuple[str, str], str] = {}
-        for rule in rate_rules:
-            token = str(rule["rate"])
-            rate_token = import_rate_token()
-            canonical = rate_token.format_rate_token(rate_token.parse_rate_token(token))
-            entry: dict[str, Any] = {"rate": canonical}
-            if rule.get("rate_tolerance") is not None:
-                entry["rate_tolerance"] = float(rule["rate_tolerance"])
-            rates_arg.append(entry)
-            want[(str(rule["reading"]), canonical)] = str(rule["name"])
 
-        # Deduplicate identical rate entries while keeping per-rate tolerances.
-        seen_tokens: dict[str, dict[str, Any]] = {}
-        for entry in rates_arg:
-            token = entry["rate"]
-            prior = seen_tokens.get(token)
-            if prior is None or ("rate_tolerance" in entry and "rate_tolerance" not in prior):
-                seen_tokens[token] = entry
-        rated = checkup(cell, rates=list(seen_tokens.values()), **kwargs)
-        for reading in rated:
-            parsed = split_rated_name(reading.name)
-            if parsed is None:
-                # ocv / dc_resistance / anonymous leftovers
-                if reading.name in {"ocv", "dc_resistance"} or (reading.name in {"capacity", "charge_capacity"} and not rated_capacity_posted):
-                    collected.append(reading)
-                continue
-            base, token = parsed
-            key = (base, token)
-            if key in want:
-                collected.append(_rename_reading(reading, want[key]))
-                if base in {"capacity", "charge_capacity"}:
-                    rated_capacity_posted = True
-            # Unrequested rated sibling (e.g. charge_capacity_c4 when only capacity asked) dropped.
+def _rate_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[ReadingRule], capacity_posted: bool) -> list:
+    """Readings for rated rules: one ``rates=`` call, renamed to the requested names."""
+    _require_rates()
+    rate_token = import_rate_token()
+    want: dict[tuple[str, str], str] = {}
+    # One rates= entry per token; a tolerance wins over none.
+    entries: dict[str, dict[str, Any]] = {}
+    for rule in rules:
+        canonical = rate_token.format_rate_token(rate_token.parse_rate_token(str(rule.effective_rate)))
+        entry: dict[str, Any] = {"rate": canonical}
+        if rule.rate_tolerance is not None:
+            entry["rate_tolerance"] = float(rule.rate_tolerance)
+        prior = entries.get(canonical)
+        if prior is None or ("rate_tolerance" in entry and "rate_tolerance" not in prior):
+            entries[canonical] = entry
+        want[(rule.reading, canonical)] = rule.name
 
-    if cycle_rules and not rate_rules:
-        # Still want ocv / dc_resistance from the default cycle choice once.
-        extras = checkup(cell, **kwargs)
-        for reading in extras:
-            if reading.name in {"ocv", "dc_resistance"} or (
-                reading.name in {"capacity", "charge_capacity"}
-                and not rated_capacity_posted
-            ):
+    collected: list = []
+    for reading in checkup(cell, rates=list(entries.values()), **kwargs):
+        parsed = split_rated_name(reading.name)
+        if parsed is None:
+            # ocv / dc_resistance / anonymous leftovers
+            if _is_default_extra(reading, capacity_posted):
                 collected.append(reading)
+            continue
+        if parsed in want:
+            collected.append(_rename_reading(reading, want[parsed]))
+            if parsed[0] in _CAPACITIES:
+                capacity_posted = True
+        # Unrequested rated sibling (e.g. charge_capacity_c4 when only capacity asked) dropped.
+    return collected
 
-    # Stable-ish order: capacities first (as collected), then resistance, then ocv.
+
+def _one_per_name(collected: list) -> list:
+    """Deduplicate by name (last wins), then capacities, dc_resistance, ocv."""
     order = {"capacity": 0, "charge_capacity": 1, "dc_resistance": 2, "ocv": 3}
 
     def sort_key(reading) -> tuple[int, str]:
@@ -336,7 +422,6 @@ def extract_checkup_readings(  # noqa: C901 - typed rules in #43
         base = parsed[0] if parsed else reading.name
         return (order.get(base, 9), reading.name)
 
-    # Deduplicate by name (last wins) then sort.
     by_name: dict[str, Any] = {}
     for reading in collected:
         by_name[reading.name] = reading

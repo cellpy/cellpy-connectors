@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,7 +32,50 @@ class _Bucket:
     window_start: float = field(default_factory=time.monotonic)
 
 
-_RATE: dict[str, _Bucket] = {}
+class RateLimiter:
+    """Per-token request budget in fixed windows (default 60 per minute).
+
+    Thread-safe. Each check first drops buckets whose window has ended, so
+    memory is bounded by the tokens seen in the last window. Tokens are kept
+    only as a short hash; calls without a token share one ``"anon"`` budget.
+    """
+
+    def __init__(
+        self,
+        limit: int = RATE_LIMIT_PER_MINUTE,
+        window: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.limit = limit
+        self.window = window
+        self._clock = clock
+        self._buckets: dict[str, _Bucket] = {}
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._buckets)
+
+    def check(self, token: str) -> None:
+        """Count one call for ``token``; raise ``McpAuthError`` when its budget is spent."""
+        key = _token_key(token) if token else "anon"
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                self._buckets[key] = _Bucket(count=1, window_start=now)
+                return
+            if bucket.count >= self.limit:
+                raise McpAuthError(f"Rate limit exceeded ({self.limit}/min). Wait and retry.")
+            bucket.count += 1
+
+    def _prune(self, now: float) -> None:
+        expired = [key for key, bucket in self._buckets.items() if now - bucket.window_start >= self.window]
+        for key in expired:
+            del self._buckets[key]
+
+
+_LIMITER = RateLimiter()
 
 
 def _token_key(token: str) -> str:
@@ -40,17 +84,7 @@ def _token_key(token: str) -> str:
 
 def check_rate_limit(token: str) -> None:
     """Raise ``McpAuthError`` when the token exceeds the per-minute budget."""
-    key = _token_key(token) if token else "anon"
-    now = time.monotonic()
-    bucket = _RATE.get(key)
-    if bucket is None or now - bucket.window_start >= 60.0:
-        _RATE[key] = _Bucket(count=1, window_start=now)
-        return
-    if bucket.count >= RATE_LIMIT_PER_MINUTE:
-        raise McpAuthError(
-            f"Rate limit exceeded ({RATE_LIMIT_PER_MINUTE}/min). Wait and retry."
-        )
-    bucket.count += 1
+    _LIMITER.check(token)
 
 
 def resolve_bearer(headers: Mapping[str, str] | None) -> str | None:

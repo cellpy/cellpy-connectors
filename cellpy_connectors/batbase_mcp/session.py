@@ -86,8 +86,7 @@ def client_for(
 
 def clamp_page_size(page_size: int | None, default: int = 20) -> int:
     size = default if page_size is None else int(page_size)
-    if size < 1:
-        size = 1
+    size = max(size, 1)
     return min(size, PAGE_SIZE_MAX)
 
 

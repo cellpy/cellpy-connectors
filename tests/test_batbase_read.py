@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -698,12 +699,12 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     loaded = cellpy.get(str(target))
     summary = loaded.data.summary
     assert read.data["discharge_capacity"] == pytest.approx(
-        [None if value != value else float(value) for value in summary["discharge_capacity_absolute"]],
+        [None if math.isnan(value) else float(value) for value in summary["discharge_capacity_absolute"]],
         rel=1e-9,
         nan_ok=True,
     )
     assert read.data["coulombic_efficiency"] == pytest.approx(
-        [None if value != value else float(value) for value in summary["coulombic_efficiency"]],
+        [None if math.isnan(value) else float(value) for value in summary["coulombic_efficiency"]],
         rel=1e-9,
         nan_ok=True,
     )
@@ -724,12 +725,12 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     discharge_at = payload["columns"].index("discharge_capacity")
     efficiency_at = payload["columns"].index("coulombic_efficiency")
     assert [row[discharge_at] for row in payload["rows"]] == pytest.approx(
-        [None if value != value else float(value) for value in summary["discharge_capacity_absolute"]],
+        [None if math.isnan(value) else float(value) for value in summary["discharge_capacity_absolute"]],
         rel=1e-9,
         nan_ok=True,
     )
     assert [row[efficiency_at] for row in payload["rows"]] == pytest.approx(
-        [None if value != value else float(value) for value in summary["coulombic_efficiency"]],
+        [None if math.isnan(value) else float(value) for value in summary["coulombic_efficiency"]],
         rel=1e-9,
         nan_ok=True,
     )

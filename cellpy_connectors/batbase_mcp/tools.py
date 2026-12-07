@@ -76,7 +76,7 @@ def _run(tool: str, ctx: Context | None, args: dict[str, Any], fn):
         return {"error": str(exc), "tool": tool}
 
 
-def register(server) -> None:
+def register(server) -> None:  # noqa: C901 - one nested function per tool
     """Attach every v0 read-only tool to ``server``."""
 
     @server.tool(annotations=READ_ONLY)
@@ -534,7 +534,7 @@ def register(server) -> None:
                 poll = payload.get("poll") or ""
                 if "request=" in poll:
                     parsed = urlparse(poll)
-                    req = (parse_qs(parsed.query).get("request") or [None])[0]
+                    req = next(iter(parse_qs(parsed.query).get("request", [])), None)
                     if req:
                         params = {**params, "request": req}
                 payload = client.get(path, **params)

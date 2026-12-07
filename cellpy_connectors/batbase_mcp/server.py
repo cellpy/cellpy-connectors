@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from cellpy_connectors.batbase_mcp import tools
 
-__all__ = ["build_server", "INSTRUCTIONS"]
+__all__ = ["INSTRUCTIONS", "build_server"]
 
 INSTRUCTIONS = """\
 BatBase laboratory metadata (read-only).

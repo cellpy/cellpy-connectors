@@ -387,7 +387,7 @@ def batbase_extract(
     except ReadingNamesError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    except Exception as exc:  # noqa: BLE001 - CLI surface
+    except Exception as exc:  # CLI surface: report any failure, exit 1
         typer.echo(f"{type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -404,7 +404,7 @@ def batbase_extract(
 
 
 @batbase_app.command("read")
-def batbase_read(
+def batbase_read(  # noqa: C901 - shared input loop in #46
     test_ids: list[int] | None = typer.Argument(None, help="BatBase test ids. Omit when using --file or --files."),
     file: list[str] | None = typer.Option(None, "--file", help="`.cellpy` URI or path. Repeatable. No API call."),
     files_json: str | None = typer.Option(
@@ -443,6 +443,7 @@ def batbase_read(
     from cellpy_connectors.batbase_results import (
         PATH_MAP_ENV_VAR,
         ProcessingError,
+        ReadResult,
         load_files_map,
         local_path,
         parse_columns,
@@ -452,7 +453,6 @@ def batbase_read(
         parse_path_map,
         parse_series,
         primary_cellpy_uri,
-        ReadResult,
         read_cellpy,
     )
     from cellpy_connectors.errors import ConnectorError
@@ -558,8 +558,8 @@ def batbase_read(
             except ConnectorError as exc:
                 typer.echo(str(exc), err=True)
                 raise typer.Exit(code=1) from exc
-            uri = primary_cellpy_uri(row)
-            if not uri:
+            test_uri = primary_cellpy_uri(row)
+            if not test_uri:
                 result = ReadResult(
                     ok=False,
                     error=f"test {test_id} has no cellpy file in BatBase",
@@ -570,13 +570,13 @@ def batbase_read(
                 emit(result)
                 continue
             try:
-                path = local_path(uri, mapping)
+                path = local_path(test_uri, mapping)
             except ProcessingError as exc:
                 result = ReadResult(
                     ok=False,
                     error=f"{type(exc).__name__}: {exc}",
                     test_id=test_id,
-                    uri=uri,
+                    uri=test_uri,
                     what=what,
                 )
                 failed += 1
@@ -584,7 +584,7 @@ def batbase_read(
                 continue
             result = read_cellpy(
                 path,
-                uri=uri,
+                uri=test_uri,
                 test_id=test_id,
                 what=what,
                 series=chosen_series,

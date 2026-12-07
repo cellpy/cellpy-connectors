@@ -189,7 +189,7 @@ def test_multi_file_stream_is_not_reported_as_forced(tmp_path):
 
 def test_isolated_build_runs_in_child_process(tmp_path):
     raw = _raw(tmp_path)
-    result, calls, built, target = _process(tmp_path, [raw], MemoryPolicy(stream_min_mib=None, isolate_min_mib=0))
+    result, calls, built, _ = _process(tmp_path, [raw], MemoryPolicy(stream_min_mib=None, isolate_min_mib=0))
     assert result.ok, result.error
     assert calls["load"] == 0
     pid, mode, count = built["text"].split()
@@ -210,7 +210,7 @@ def test_big_pec_file_is_streamed_in_chunks(tmp_path):
     raw = _raw(tmp_path, size=2 * 1024 * 1024)
     seen = {}
     memory = MemoryPolicy(stream_min_mib=None, chunk_rows=1000, chunk_min_mib=2, rss_factor=1000)
-    result, calls, built, target = _process(tmp_path, [raw], memory, build=_recording_build(seen))
+    result, calls, built, _ = _process(tmp_path, [raw], memory, build=_recording_build(seen))
     assert result.ok, result.error
     assert calls["load"] == 0
     assert seen == {"chunk_rows": 1000}
@@ -253,7 +253,7 @@ def test_other_loaders_never_get_chunk_rows_or_passthrough(tmp_path):
 
 def test_passthrough_columns_go_to_in_memory_load(tmp_path):
     raw = _raw(tmp_path)
-    result, calls, built, _ = _process(tmp_path, [raw], MemoryPolicy(passthrough_columns=()))
+    result, calls, _, _ = _process(tmp_path, [raw], MemoryPolicy(passthrough_columns=()))
     assert result.ok, result.error
     assert calls["load_kwargs"] == {"passthrough_columns": []}
     assert result.ingest == _ingest("get", None, False, False, passthrough=[])

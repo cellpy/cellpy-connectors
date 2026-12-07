@@ -64,7 +64,9 @@ batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
 dev = [
     "cellpy>=2.2.1",
     "mcp>=2.0",
+    "mypy==2.4.1",
     "pytest",
+    "ruff==0.16.9",
     "typing-extensions>=4.16",
     "uvicorn>=0.30",
 ]
@@ -86,3 +88,44 @@ only-include = [
 minversion = "6.0"
 testpaths = ["tests"]
 addopts = "-v"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+# Listed explicitly: ruff's built-in default set changes between releases.
+select = [
+    "E4", "E7", "E9", "F",  # pycodestyle errors, pyflakes
+    "B",        # bugbear
+    "BLE",      # blind except
+    "C90",      # mccabe complexity
+    "I",        # import sorting
+    "RUF",      # ruff-specific
+    "S110",     # try-except-pass
+    "SIM",      # simplify
+    "UP",       # pyupgrade
+    "PLR0124",  # comparison with itself
+    "PLR1730",  # if-stmt that is min/max
+]
+
+# Not selected: TRY004 (TypeError for isinstance checks). Input validation raises
+# ValueError on purpose: the CLI turns ValueError into a usage error.
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer's documented idiom: typer.Option / typer.Argument as parameter defaults.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["cellpy_connectors"]
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# cellpy and pyarrow ship no type information.
+module = ["cellpy", "cellpy.*", "pyarrow", "pyarrow.*"]
+ignore_missing_imports = true

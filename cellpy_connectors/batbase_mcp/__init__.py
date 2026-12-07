@@ -7,9 +7,9 @@ package never imports cellpy and never writes to BatBase. Install the
 
 from __future__ import annotations
 
-__all__ = ["__version__", "build_server"]
+from cellpy_connectors import __version__
 
-__version__ = "0.2.0"
+__all__ = ["__version__", "build_server"]
 
 
 def build_server(**kwargs):

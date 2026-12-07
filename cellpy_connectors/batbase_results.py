@@ -56,23 +56,27 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import math
 import os
 import re
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Iterator
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from cellpy_connectors.batbase_source import _cycle_mode, _text
 from cellpy_connectors.errors import ConnectorError
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_SOURCE = "cellpy-checkup"
 PATH_MAP_ENV_VAR = "CELLPY_BATBASE_PATH_MAP"
@@ -95,7 +99,7 @@ class ProcessResult:
     error: str | None = None
     raw_inputs: list[dict[str, Any]] = field(default_factory=list)
     cellpy: dict[str, Any] | None = None
-    companion_results: list["ProcessResult"] = field(default_factory=list)
+    companion_results: list[ProcessResult] = field(default_factory=list)
     largest_raw_mib: float | None = None
     total_raw_mib: float | None = None
     estimated_peak_rss_mib: float | None = None
@@ -261,7 +265,7 @@ class MemoryPolicy:
     passthrough_columns: tuple[str, ...] | None = None
 
     @classmethod
-    def from_env(cls, environ: dict[str, str] | None = None) -> "MemoryPolicy":
+    def from_env(cls, environ: dict[str, str] | None = None) -> MemoryPolicy:
         """Read the ``CELLPY_CONNECTORS_*`` variables; unset keeps the default, ``off`` disables."""
         env = os.environ if environ is None else environ
         factor = _threshold(env.get(RSS_FACTOR_ENV_VAR), DEFAULT_RSS_FACTOR, RSS_FACTOR_ENV_VAR)
@@ -480,12 +484,12 @@ def _experiment_nominal_capacity(row: dict[str, Any]) -> tuple[str, str] | None:
     value = _positive(row.get("nominal_capacity_value"))
     unit = _text(row.get("nominal_capacity_unit"))
     specifics = _NOM_CAP_SPECIFICS.get(unit or "")
-    if value is None or specifics is None:
+    if value is None or unit is None or specifics is None:
         return None
     return f"{value} {_pint_unit(unit)}", specifics
 
 
-def cell_metadata(row: dict[str, Any]) -> CellMetadata:
+def cell_metadata(row: dict[str, Any]) -> CellMetadata:  # noqa: C901 - simplify with typed models (#43)
     """Map an ``api/test-experiment/<id>/`` row to cellpy load metadata.
 
     ``specific_basis`` is an object for in-house lab cells and ``null`` for
@@ -573,8 +577,8 @@ def apply_cell_meta(cell, meta: dict[str, Any], *, external_id: str | None = Non
             links = dict(getattr(data, "external_links", None) or {})
             links["batbase"] = ExternalLink(source_name="batbase", external_id=str(external_id))
             data.external_links = links
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - best-effort link; cellpy versions differ
+            logger.debug("batbase: could not set external link on the cell: %s", exc)
 
 
 @dataclass(frozen=True)
@@ -699,7 +703,7 @@ def read_targets_text(spec: str) -> str:
 
 
 def _utc_stamp(timestamp: float) -> str:
-    moment = datetime.fromtimestamp(timestamp, timezone.utc).replace(microsecond=0)
+    moment = datetime.fromtimestamp(timestamp, UTC).replace(microsecond=0)
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -868,7 +872,7 @@ def reanchor_supported() -> bool:
     """True when the installed cellpy's ``add_soc`` takes ``reanchor`` (2.2.1 or newer)."""
     try:
         from cellpy.readers.cellreader import CellpyCell
-    except Exception:
+    except Exception:  # noqa: BLE001 - a feature probe must never fail the run
         return False
     try:
         return "reanchor" in inspect.signature(CellpyCell.add_soc).parameters
@@ -1004,7 +1008,7 @@ def add_soc_columns(
         else:
             try:
                 extra = reanchor_kwargs(settings)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
                 note["reason"] = f"{type(exc).__name__}: {exc}"
 
     info = None
@@ -1012,12 +1016,12 @@ def add_soc_columns(
         try:
             info = add(target, {**nominal, **extra})
             note["used"] = True
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
             note["reason"] = f"{type(exc).__name__}: {exc}"
     if not note["used"]:
         try:
             info = add(target, nominal)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
             return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
     if note["used"] and isinstance(info, dict) and "anchors" in info:
         note["anchors"] = info["anchors"]
@@ -1307,10 +1311,8 @@ def _default_open_built_slices(
         if not tids:
             slices[exp_id] = None
             continue
-        if steps is not None and "test_id" in steps.columns:
-            exp_steps = steps[steps["test_id"].isin(tids)]
-        else:
-            exp_steps = steps
+        has_ids = steps is not None and "test_id" in steps.columns
+        exp_steps = steps[steps["test_id"].isin(tids)] if has_ids else steps
         if summary is not None and "test_id" in summary.columns:
             exp_summary = summary[summary["test_id"].isin(tids)]
         elif (
@@ -1498,7 +1500,7 @@ def _stream_ingest(
     call(build, paths, loader, out, mode, **get_kwargs)
 
 
-def process_test(
+def process_test(  # noqa: C901 - split into pipeline steps in #44
     client,
     test_id: int,
     *,
@@ -1517,8 +1519,8 @@ def process_test(
         [Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]
     ] = _default_open_built_slices,
     stamp: Callable[[Path, dict[str, Any]], None] = _default_stamp,
-    add_soc_cell: Callable[[Any, dict[str, Any]], None] = _default_add_soc_cell,
-    add_soc_file: Callable[[Path, dict[str, Any]], None] = _default_add_soc_file,
+    add_soc_cell: Callable[[Any, dict[str, Any]], dict[str, Any] | None] = _default_add_soc_cell,
+    add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None] = _default_add_soc_file,
     memory: MemoryPolicy | None = None,
     run_isolated: Callable[..., Any] = _run_in_child,
     reading_names: dict[int, list[dict[str, Any]]] | list[str] | None = None,
@@ -1646,12 +1648,12 @@ def process_test(
             apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
             result.readings = readings_payload(test_id, extract(cell))
             result.soc = add_soc_columns(cell, get_kwargs, add_soc_cell)
-            if destination is not None:
+            if spec is not None and destination is not None:
                 _record_target(result, spec, destination)
                 if not dry_run:
                     try:
                         write_cellpy(cell, destination, save)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                         result.error = f"{type(exc).__name__}: {exc}"
                         return result
                     _record_written(result, destination)
@@ -1716,17 +1718,17 @@ def process_test(
                         elif comp_slice is not None:
                             try:
                                 comp.readings = readings_payload(exp_id, extract(comp_slice))
-                            except Exception as exc:
+                            except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                                 comp.error = f"{type(exc).__name__}: {exc}"
                         result.companion_results.append(comp)
                 else:
                     result.readings = readings_payload(test_id, extract(open_built(built)))
-                if destination is not None:
+                if spec is not None and destination is not None:
                     _record_target(result, spec, destination)
                     if not dry_run:
                         try:
                             os.replace(built, destination)
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                             result.companion_results.clear()
                             result.error = f"{type(exc).__name__}: {exc}"
                             return result
@@ -1737,7 +1739,7 @@ def process_test(
                     result.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": result.readings})
                 except BatBaseAuthError:
                     raise
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                     result.error = f"{type(exc).__name__}: {exc}"
             for comp in result.companion_results:
                 if comp.error or not comp.readings:
@@ -1746,11 +1748,11 @@ def process_test(
                     comp.answer = client.post(BULK_ENDPOINT, {"source": source, "readings": comp.readings})
                 except BatBaseAuthError:
                     raise
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - reported in the result (#44)
                     comp.error = f"{type(exc).__name__}: {exc}"
     except BatBaseAuthError:
         raise
-    except Exception as exc:  # one bad file must not stop a batch
+    except Exception as exc:  # noqa: BLE001 - one bad file must not stop a batch
         result.companion_results.clear()
         result.error = f"{type(exc).__name__}: {exc}"
     return result
@@ -1770,6 +1772,7 @@ def _record_target(result: ProcessResult, spec: CellpyTargetSpec, destination: P
 
 def _record_written(result: ProcessResult, destination: Path) -> None:
     size, mtime = _file_stamp(destination)
+    assert result.cellpy is not None, "_record_target runs first"
     result.cellpy.update(
         written=True,
         size=size,
@@ -2042,8 +2045,9 @@ def _missing(value: Any) -> bool:
     if value is None:
         return True
     try:
-        return value != value  # NaN / NaT
-    except Exception:
+        # NaN and pandas NaT are the only values unequal to themselves; no pandas import needed.
+        return value != value  # noqa: PLR0124
+    except Exception:  # noqa: BLE001 - exotic objects may refuse comparison
         return False
 
 
@@ -2133,7 +2137,7 @@ def _positive_attr(cell, *names: str) -> bool:
             continue
         for name in names:
             value = getattr(obj, name, None)
-            if _missing(value):
+            if value is None or _missing(value):
                 continue
             try:
                 return float(value) > 0
@@ -2255,9 +2259,7 @@ def _summary_columns(cell, frame, series: tuple[str, ...], retention_ref: int | 
         source = _cycle_source(frame, "summary") if name == "cycle" else SERIES_SOURCES[name]
         if name == "cycle":
             unit = None
-        elif name == "capacity_retention":
-            unit = "%"
-        elif name == "coulombic_efficiency":
+        elif name == "capacity_retention" or name == "coulombic_efficiency":
             unit = "%"
         elif name.endswith("_gravimetric"):
             unit = _unit(cell, "gravimetric")
@@ -2382,7 +2384,7 @@ def _batbase_table(
     else:
         absolute = [None] * width
     ref_cycle, ref_capacity, ref_warning = _retention_reference(cycles, absolute, retention_ref)
-    columns = []
+    columns: list[dict[str, str | None]] = []
     data: dict[str, list] = {}
     warnings: list[str] = []
     if "capacity_retention" in names and ref_warning:
@@ -2619,7 +2621,7 @@ def read_cellpy(
         result.rows = len(indexes)
         result.truncated = truncated
         result.warnings = list(dict.fromkeys(warnings))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - reported in the result
         result.ok = False
         result.error = f"{type(exc).__name__}: {exc}"
         result.columns = None

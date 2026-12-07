@@ -1,3 +1,6 @@
 """Pluggable connectors for cellpy."""
 
-__version__ = "0.2.0"
+from importlib.metadata import version
+
+# Single source: ``[project] version`` in pyproject.toml.
+__version__ = version("cellpy-connectors")

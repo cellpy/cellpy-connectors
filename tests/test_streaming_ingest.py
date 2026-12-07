@@ -22,12 +22,12 @@ from cellpy.utils.readings import checkup_readings  # noqa: E402
 from cellpy_connectors.batbase_results import (  # noqa: E402
     CellpyTargetSpec,
     MemoryPolicy,
-    process_test,
     read_cellpy,
     readings_payload,
 )
 from cellpy_connectors.processing.files import default_open_built  # noqa: E402
 from cellpy_connectors.processing.read import _default_load_cellpy  # noqa: E402
+from tests._process import process_test  # noqa: E402
 
 PEC_DIR = Path(__file__).parent / "data" / "pec_multiple_tests"
 NAMES = ("Test25195.csv", "Test25205.csv", "Test25209.csv")

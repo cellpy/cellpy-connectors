@@ -38,6 +38,13 @@ def _client(url: str | None, anonymous: bool, scope: str):
     return BatBaseClient(url, anonymous=anonymous, scope=scope)
 
 
+def _backend():
+    """The cellpy calls for ``process``; tests replace this, like `_client`."""
+    from cellpy_connectors.processing.backend import DefaultCellpyBackend
+
+    return DefaultCellpyBackend()
+
+
 def _parse_params(items: list[str] | None) -> dict[str, str]:
     params: dict[str, str] = {}
     for item in items or []:
@@ -173,11 +180,12 @@ def batbase_process(
     from pathlib import Path
 
     from cellpy_connectors.batbase.formats import parse_cellpy_targets, read_targets_text
-    from cellpy_connectors.batbase.processing import process_test
+    from cellpy_connectors.batbase.processing import BatBaseProcessingSource, reading_extract
     from cellpy_connectors.batbase.reading_names import load_reading_names_arg
     from cellpy_connectors.errors import ConnectorError
     from cellpy_connectors.processing.memory import MemoryPolicy
     from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, parse_path_map
+    from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
     from cellpy_connectors.processing.readings import ReadingNamesError
 
     try:
@@ -204,20 +212,19 @@ def batbase_process(
         raise typer.BadParameter(str(exc), param_hint="--cellpy-targets") from exc
     root = Path(cellpy_root) if cellpy_root else None
     client = _client(url, anonymous, "read" if dry_run else "read write")
+    batbase = BatBaseProcessingSource(client, label=source)
+    backend = _backend()
+    settings = ProcessSettings(path_map=mapping, dry_run=dry_run, cellpy_root=root, memory=memory)
     failed = 0
     for test_id in test_ids:
         try:
             result = process_test(
-                client,
+                batbase,
+                backend,
                 test_id,
-                source=source,
-                path_map=mapping,
-                dry_run=dry_run,
-                cellpy_target=targets.get(test_id),
-                cellpy_root=root,
-                memory=memory,
-                reading_names=names_arg,
-                reading_options=options,
+                target=targets.get(test_id),
+                extract=reading_extract(names_arg, test_id, options),
+                settings=settings,
             )
         except ConnectorError as exc:
             typer.echo(str(exc), err=True)

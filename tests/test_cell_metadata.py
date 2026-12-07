@@ -21,10 +21,10 @@ from cellpy_connectors.batbase_results import (
     apply_cell_meta,
     cell_metadata,
     parse_path_map,
-    process_test,
     stamp_meta_document,
 )
 from cellpy_connectors.processing.files import default_stamp
+from tests._process import process_test
 
 PEC_HEADER_SOURCE = Path(__file__).parent / "data" / "pec_multiple_tests" / "Test25209.csv"
 COMMERCIAL_KWARGS = {"cycle_mode": "full_cell", "nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute"}
@@ -128,7 +128,7 @@ def test_in_house_basis_nominal_fallback():
 
 
 def test_missing_metadata_falls_back_to_cellpy_defaults():
-    assert cell_metadata({"id": 1, "files": []}) == CellMetadata()
+    assert cell_metadata({"id": 1, "files": []}) == CellMetadata(external_source="batbase")
     # Older BatBase: no specific_basis key at all.
     old = _commercial()
     del old["specific_basis"]
@@ -182,6 +182,7 @@ def test_apply_cell_meta_sets_known_fields_only():
         cell,
         {"cell_name": "LGV JP3_SK05A30027", "channel_index": "3", "uuid": "data-id-1", "unknown": 1},
         external_id="99",
+        external_source="batbase",
     )
     assert common.cell_name == "LGV JP3_SK05A30027"
     assert test_dependent.channel_index == "3"
@@ -205,6 +206,7 @@ def test_stamp_meta_document_sets_existing_keys_in_every_test():
         document,
         {"cell_name": "LGV JP3_SK05A30027", "cell_type": "LGV JP3", "uuid": "data-0", "unknown": 1},
         external_id="10",
+        external_source="batbase",
     )
     assert [test["cell_name"] for test in document["tests"].values()] == ["LGV JP3_SK05A30027"] * 2
     assert [test["uuid"] for test in document["tests"].values()] == ["data-0"] * 2
@@ -299,7 +301,7 @@ def test_streamed_create_and_append_get_metadata_and_stamp(tmp_path):
         build=build,
         append=append,
         open_built=lambda path: "cell",
-        stamp=lambda path, meta: stamps.append((path.read_bytes(), meta)),
+        stamp=lambda path, meta, **kw: stamps.append((path.read_bytes(), meta)),
     )
     client = FakeClient(_with_files(_commercial(), names[0]))
     create = CellpyTargetSpec(target=str(tmp_path / "out.cellpy"), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names[:2]))
@@ -325,7 +327,7 @@ def test_no_metadata_keeps_the_old_calls(tmp_path):
         dry_run=True,
         load=lambda paths, loader: "cell",
         extract=lambda c: [],
-        stamp=lambda *a: pytest.fail("nothing to stamp"),
+        stamp=lambda *a, **kw: pytest.fail("nothing to stamp"),
     )
     assert result.ok, result.error
 

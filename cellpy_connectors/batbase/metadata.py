@@ -8,6 +8,10 @@ from typing import Any
 from cellpy_connectors.batbase.source import batbase_cycle_mode, clean_text
 from cellpy_connectors.processing.cellmeta import CellMetadata
 
+#: The ``external_links`` key for a BatBase experiment id on a cell.
+EXTERNAL_SOURCE = "batbase"
+
+
 # -- cell metadata (#25) -------------------------------------------------
 
 #: Metadata keys that go to ``cellpy.get`` (steps and summary depend on them).
@@ -82,7 +86,7 @@ def cell_metadata(row: dict[str, Any]) -> CellMetadata:
     if label:
         meta["cell_name"] = label
     external_id = _apply_cellpy_meta(row.get("cellpy_meta"), get_kwargs, meta)
-    return CellMetadata(get_kwargs=get_kwargs, meta=meta, external_id=external_id)
+    return CellMetadata(get_kwargs=get_kwargs, meta=meta, external_id=external_id, external_source=EXTERNAL_SOURCE)
 
 
 def _lab_cell_kwargs(row: dict[str, Any], basis: dict[str, Any], nominal: tuple[str, str] | None) -> dict[str, Any]:

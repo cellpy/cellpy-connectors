@@ -18,8 +18,9 @@ from cellpy_connectors.batbase.formats import (
     readings_payload,
 )
 from cellpy_connectors.batbase.metadata import GET_META_KEYS, cell_metadata
-from cellpy_connectors.batbase.processing import ProcessResult, process_test
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource, ProcessResult, process_test, reading_extract
 from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
 from cellpy_connectors.processing.cellmeta import IDENTITY_META_KEYS, CellMetadata, apply_cell_meta
 from cellpy_connectors.processing.files import V9_META_JSON, CellpyWriteInfo, stamp_meta_document, write_cellpy
 from cellpy_connectors.processing.ingest import CellpyTargetSpec, IngestInfo, IngestMode, plan_ingest, stamps_match
@@ -38,6 +39,7 @@ from cellpy_connectors.processing.memory import (
     MemoryPolicy,
 )
 from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
+from cellpy_connectors.processing.pipeline import ProcessSettings
 from cellpy_connectors.processing.read import ReadResult, read_cellpy
 from cellpy_connectors.processing.read import meta_json as _meta  # BatBase repo tool: cellpy_reference_check.py
 from cellpy_connectors.processing.read_options import (
@@ -103,14 +105,17 @@ __all__ = [
     "STREAM_MIN_MIB_ENV_VAR",
     "V9_META_JSON",
     "WHAT_CHOICES",
+    "BatBaseProcessingSource",
     "CellMetadata",
     "CellpyTargetSpec",
     "CellpyWriteInfo",
+    "DefaultCellpyBackend",
     "FilesTarget",
     "IngestInfo",
     "IngestMode",
     "MemoryPolicy",
     "ProcessResult",
+    "ProcessSettings",
     "ProcessingError",
     "ReadResult",
     "ReanchorNote",
@@ -136,6 +141,7 @@ __all__ = [
     "raw_files",
     "read_cellpy",
     "read_targets_text",
+    "reading_extract",
     "readings_payload",
     "reanchor_kwargs",
     "reanchor_label",

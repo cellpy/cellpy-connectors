@@ -112,7 +112,7 @@ def _streamed_with_companion(tmp: Path, mp: pytest.MonkeyPatch) -> list[dict]:
         append=streaming.append,
         open_built_slices=lambda path, readings_tests, path_map: {10: "slice-10", 11: "slice-11"},
         extract=lambda cell: readings[cell],
-        stamp=lambda path, meta: None,
+        stamp=lambda path, meta, **kw: None,
     )
     return [item.as_dict() for item in (result, *result.companion_results)]
 

@@ -30,7 +30,11 @@ SCRIPT = """
 import json, resource, time, warnings
 warnings.simplefilter("ignore")
 import logging; logging.disable(logging.CRITICAL)
-from cellpy_connectors.batbase.processing import process_test
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from cellpy_connectors.processing.ingest import CellpyTargetSpec
+from cellpy_connectors.processing.memory import MemoryPolicy
+from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
 
 class Client:
     def get(self, endpoint, **params):
@@ -39,11 +43,17 @@ class Client:
         return {{}}
 
 t0 = time.time()
-result = process_test(Client(), 1, path_map=[], cellpy_target={target!r})
+result = process_test(
+    BatBaseProcessingSource(Client()),
+    DefaultCellpyBackend(),
+    1,
+    target=CellpyTargetSpec(target={target!r}),
+    settings=ProcessSettings(memory=MemoryPolicy.from_env()),
+)
 print(json.dumps({{
     "ok": result.ok, "error": result.error, "seconds": round(time.time() - t0, 1),
     "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
-    "estimated_peak_rss_mib": result.estimated_peak_rss_mib, "ingest": result.ingest,
+    "estimated_peak_rss_mib": result.estimated_peak_rss_mib, "ingest": result.ingest.as_dict() if result.ingest else None,
 }}))
 """
 

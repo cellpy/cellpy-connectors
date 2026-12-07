@@ -672,7 +672,7 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     # One file is enough to compare summary columns; the folder is the fixture the issue names.
     raw = sources[0]
     target = tmp_path / "out.cellpy"
-    from cellpy_connectors.batbase_results import process_test
+    from tests._process import process_test
 
     class Client:
         def get(self, endpoint, **params):

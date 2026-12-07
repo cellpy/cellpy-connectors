@@ -10,7 +10,6 @@ import pytest
 from typer.testing import CliRunner
 
 from cellpy_connectors import cli
-from cellpy_connectors.batbase_results import process_test
 from cellpy_connectors.reading_names import (
     ReadingNames,
     ReadingNamesError,
@@ -23,6 +22,7 @@ from cellpy_connectors.reading_names import (
     parse_reading_names_json,
     split_rated_name,
 )
+from tests._process import process_test
 
 _PEC_FIXTURE_CANDIDATES = [
     Path("/tmp/pec-fixtures/Test13311.csv"),

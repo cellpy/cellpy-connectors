@@ -16,7 +16,7 @@ dev server. A local dev server accepts anonymous reads; pass
 
 Examples:
     ```python
-    from cellpy_connectors.batbase import BatBaseClient
+    from cellpy_connectors.batbase.client import BatBaseClient
 
     bb = BatBaseClient("https://d1-odin-01.ad.ife.no")
     tags = bb.get("test-cellpy-tag", search="SAL_010")
@@ -82,7 +82,7 @@ CLIENT_SECRET_FIELD = CredentialField(
 
 def _cli() -> typer.Typer:
     """``cellpy connectors batbase …``; imported only when the CLI is built."""
-    from cellpy_connectors.batbase_cli import build_app
+    from cellpy_connectors.batbase.cli import build_app
 
     return build_app()
 

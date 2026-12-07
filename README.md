@@ -149,7 +149,7 @@ dropped. A raw file with `is_primary=False` is still included. A journal row
 from an older server (no `files` key) yields `files=()` and cellpy falls back
 to `filefinder`.
 
-Mapping (`cellpy_connectors.batbase_source.journal_row_to_meta`): journal
+Mapping (`cellpy_connectors.batbase.source.journal_row_to_meta`): journal
 `mass`/`total_mass`/`area`/`loading` → `CellMeta.mass`/`tot_mass`/
 `active_electrode_area`/`active_electrode_loading`; `nominal_capacity_value` +
 unit → `nom_cap` in mAh/g (or mAh/cm², mAh) + `nom_cap_specifics`; `cell_type`
@@ -309,7 +309,8 @@ From Python:
 
 ```python
 from cellpy_connectors.batbase import BatBaseClient
-from cellpy_connectors.batbase_results import parse_path_map, process_test
+from cellpy_connectors.batbase.processing import process_test
+from cellpy_connectors.processing.paths import parse_path_map
 
 client = BatBaseClient(scope="read write")
 result = process_test(client, 321, path_map=parse_path_map("smb://lab-share/pec=/data/raw/pec"))
@@ -371,6 +372,19 @@ That gives `cellpy connectors configure mylims` and `cellpy connectors mylims �
   `cellpy.metadata_sources` (see BatBase above).
 - An entry point that fails to load, or whose name is not `spec.name`, is
   skipped with a warning; the other connectors keep working.
+
+### Package layout
+
+| Where | What |
+| --- | --- |
+| `cellpy_connectors.{errors,client,credentials,registry,cli}` | core, for every connector |
+| `cellpy_connectors.processing` | connector-neutral cellpy side: path mapping, memory policy, ingest, state of charge, checkup readings, reading `.cellpy` files |
+| `cellpy_connectors.batbase` | everything BatBase: client, metadata source, processing pipeline, worker formats, reading-name rules, CLI, MCP server |
+
+`processing` never imports a connector (a test checks this), so another
+connector can build its pipeline from it. The old module paths
+(`batbase_results`, `batbase_source`, `reading_names`, `batbase_mcp`) still
+import; new code uses the paths above (#45).
 
 ## Tests
 

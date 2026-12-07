@@ -23,12 +23,15 @@ consumer and must not reimplement them.
 | 401/403 | `ConnectorAuthError` (with `status_code`) |
 | Missing secret | `ConnectorCredentialsError` |
 | Other HTTP / network | `ConnectorError`; `status_code` set when the server answered |
-| Registry | entry-point group `cellpy_connectors.connectors` → `ConnectorSpec`; shipped connectors use it too (`batbase = cellpy_connectors.batbase:SPEC`); loaded lazily, once (#49) |
+| Registry | entry-point group `cellpy_connectors.connectors` → `ConnectorSpec`; shipped connectors use it too (`batbase = cellpy_connectors.batbase.client:SPEC`); loaded lazily, once (#49) |
 | Bad plugin | failed import, not a spec, name ≠ `spec.name`, reserved name (`ping`, `configure`), duplicate, or failing CLI factory → skipped with `RuntimeWarning` |
 | Connector CLI | optional `ConnectorSpec.cli` factory, mounted as `cellpy connectors <name>` by `cli.build_app()` |
 | Auth hook | `ApiClientBase.auth_headers()`, `refresh_auth()` (one retry after 401), `raise_for_status()` (connector messages) |
 | URL scope | requests outside `base_url` are refused, so auth headers never go to another host |
 | Env vars | `CELLPY_<NAME>_…` per connector |
+| Layers | core at the top level; `processing/` connector-neutral, never imports `batbase/` (or the old BatBase paths); one subpackage per connector, `batbase/` for BatBase. Dependencies point one way: connector → processing → core (#45) |
+| Private names | a name used by another module is public in the module that owns it; no `from … import _name` inside the package (#45) |
+| Old paths | `batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`, `batbase_mcp` re-export the public names (and `batbase_results._meta`, used by the BatBase repo's `cellpy_reference_check.py`) |
 
 Headless machines skip `configure` and set environment variables. A missing
 keyring backend is "not stored", not a crash, when resolving. Storing still
@@ -50,3 +53,19 @@ fails with a message that names the env var.
   spec — not chosen: today a connector contributes credentials and a CLI;
   a frozen dataclass keeps that explicit. Processing reuse comes through a
   protocol (#44), not through the spec.
+- A `core/` package for errors, client, credentials, registry (sketched in
+  #45) — not chosen: #49 documented these paths as the plugin API, and moving
+  them would need four more re-export modules. The top-level modules are the
+  core.
+- Keep all reading-name code in `batbase/` — not chosen: turning rules into
+  `checkup_readings` keywords is cellpy-side work. Only the BatBase JSON
+  format and the per-test lookup are BatBase's; `extract_checkup_readings`
+  lives in `processing/readings.py` and its rule dicts are processing's input
+  (typed in #43).
+- Re-export every old name, private ones included — not chosen: the old
+  paths keep the public API plus the one private name used outside this repo.
+- Known leftovers for #44: `apply_cell_meta` and `stamp_meta_document` still
+  write the external link under the fixed key `"batbase"`, and
+  `processing/read.py` builds BatBase's `--files` row layout
+  (`_batbase_table`). Moved as they were; making them connector parameters is
+  a behaviour change.

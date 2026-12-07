@@ -21,7 +21,7 @@ are **not on the API today** — filed as ife-bat/batbase#473.
 
 | Topic | Decision |
 | --- | --- |
-| Module | `cellpy_connectors/batbase_source.py`; entry point `cellpy.metadata_sources` → `batbase = …:BatBaseMetadataSource` |
+| Module | `cellpy_connectors/batbase/source.py` (old path `batbase_source` re-exports); entry point `cellpy.metadata_sources` → `batbase = …:BatBaseMetadataSource` |
 | cellpy dependency | still not a runtime dependency: cellpy imported lazily inside `fetch` / `_record`; `journal_row_to_meta` and `journal_row_files` are pure and cellpy-free. File pointers need cellpy >= 2.1.5.post7 |
 | Client | injected `BatBaseClient` or built lazily on first use from env/keyring (registry instantiates with no args; no network on import/instantiation) |
 | Row | one `test-cellpy-journal` row → one `MetaRecord`; `external_id = str(row.id)`, `source_uri = <base>api/test-cellpy-journal/<id>/`, `raw = row` |

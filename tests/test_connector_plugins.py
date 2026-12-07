@@ -71,7 +71,7 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[EntryPoint]]:
 
 def test_batbase_is_declared_in_the_connector_group() -> None:
     values = {ep.name: ep.value for ep in entry_points(group=ENTRY_POINT_GROUP)}
-    assert values.get("batbase") == "cellpy_connectors.batbase:SPEC"
+    assert values.get("batbase") == "cellpy_connectors.batbase.client:SPEC"
 
 
 def test_dummy_connector_gets_configure_and_its_cli(installed: list[EntryPoint], monkeypatch) -> None:

@@ -22,12 +22,12 @@ from cellpy.utils.readings import checkup_readings  # noqa: E402
 from cellpy_connectors.batbase_results import (  # noqa: E402
     CellpyTargetSpec,
     MemoryPolicy,
-    _default_load_cellpy,
-    _default_open_built,
     process_test,
     read_cellpy,
     readings_payload,
 )
+from cellpy_connectors.processing.files import default_open_built  # noqa: E402
+from cellpy_connectors.processing.read import _default_load_cellpy  # noqa: E402
 
 PEC_DIR = Path(__file__).parent / "data" / "pec_multiple_tests"
 NAMES = ("Test25195.csv", "Test25205.csv", "Test25209.csv")
@@ -154,7 +154,7 @@ def test_open_built_reads_only_the_last_raw_row(raws, tmp_path):
     from cellpy.readers.streaming import build_cellpy_file
 
     path = build_cellpy_file(raws, tmp_path / "cell.cellpy", mode="campaign", instrument="pec_csv")
-    opened = _default_open_built(path)
+    opened = default_open_built(path)
     full = cellpy.get(str(path))
 
     assert len(opened.data.raw) == 1

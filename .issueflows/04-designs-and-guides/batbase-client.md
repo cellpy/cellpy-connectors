@@ -17,7 +17,7 @@ not production), staging `https://d1-odin-01.ad.ife.no:8500`, production
 
 ## Decision
 
-`cellpy_connectors/batbase.py`:
+`cellpy_connectors/batbase/client.py` (also importable as `cellpy_connectors.batbase`):
 
 | Thing | Choice |
 | --- | --- |

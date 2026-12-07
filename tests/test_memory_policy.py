@@ -7,7 +7,8 @@ import os
 import pytest
 from typer.testing import CliRunner
 
-from cellpy_connectors import batbase_results, cli
+from cellpy_connectors import cli
+from cellpy_connectors.batbase import processing as batbase_processing
 from cellpy_connectors.batbase_results import (
     DEFAULT_CHUNK_MIN_MIB,
     DEFAULT_CHUNK_ROWS,
@@ -220,7 +221,7 @@ def test_big_pec_file_is_streamed_in_chunks(tmp_path):
 
 
 def test_cellpy_without_chunk_rows_reads_the_file_whole(tmp_path, monkeypatch):
-    monkeypatch.setattr(batbase_results, "_streaming_chunks", lambda: False)
+    monkeypatch.setattr(batbase_processing, "streaming_chunks", lambda: False)
     raw = _raw(tmp_path, size=2 * 1024 * 1024)
     seen = {}
     memory = MemoryPolicy(stream_min_mib=None, chunk_rows=1000, chunk_min_mib=2)

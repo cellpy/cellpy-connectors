@@ -1,19 +1,7 @@
-"""BatBase User MCP v0 — Streamable HTTP thin client over ``/api/``.
-
-Read-only tools call :class:`cellpy_connectors.batbase.BatBaseClient`. This
-package never imports cellpy and never writes to BatBase. Install the
-``mcp`` extra and run ``batbase-mcp`` (or ``python -m cellpy_connectors.batbase_mcp``).
-"""
+"""Old import path; the code moved to `cellpy_connectors.batbase.mcp` (#45)."""
 
 from __future__ import annotations
 
-from cellpy_connectors import __version__
+from cellpy_connectors.batbase.mcp import build_server
 
-__all__ = ["__version__", "build_server"]
-
-
-def build_server(**kwargs):
-    """Lazy import so installing without the ``mcp`` extra still imports the package."""
-    from cellpy_connectors.batbase_mcp.server import build_server as _build
-
-    return _build(**kwargs)
+__all__ = ["build_server"]

@@ -312,7 +312,7 @@ def test_entry_point_is_declared() -> None:
     from importlib.metadata import entry_points
 
     eps = {ep.name: ep.value for ep in entry_points(group="cellpy.metadata_sources")}
-    assert eps.get("batbase") == "cellpy_connectors.batbase_source:BatBaseMetadataSource"
+    assert eps.get("batbase") == "cellpy_connectors.batbase.source:BatBaseMetadataSource"
 
 
 @needs_cellpy

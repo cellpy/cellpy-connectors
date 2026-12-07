@@ -18,13 +18,13 @@ import pytest
 from cellpy_connectors.batbase_results import (
     CellMetadata,
     CellpyTargetSpec,
-    _default_stamp,
     apply_cell_meta,
     cell_metadata,
     parse_path_map,
     process_test,
     stamp_meta_document,
 )
+from cellpy_connectors.processing.files import default_stamp
 
 PEC_HEADER_SOURCE = Path(__file__).parent / "data" / "pec_multiple_tests" / "Test25209.csv"
 COMMERCIAL_KWARGS = {"cycle_mode": "full_cell", "nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute"}
@@ -450,7 +450,7 @@ def test_stamping_a_streamed_build_keeps_its_units(cellpy, tmp_path):
     streaming.build_cellpy_file([str(p) for p in raws], built, mode="campaign", instrument="pec_csv", **COMMERCIAL_KWARGS)
     before, members = _meta_json(built), _members(built)
 
-    _default_stamp(built, {"cell_name": "LGV JP3_SK05A30027"})
+    default_stamp(built, {"cell_name": "LGV JP3_SK05A30027"})
 
     after = _meta_json(built)
     assert after["cellpy_units"] == before["cellpy_units"]

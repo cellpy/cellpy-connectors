@@ -1,8 +1,8 @@
 # Status — Issue #45: Split into processing / batbase layers
 
-- [ ] Done
+- [x] Done
 
-Plan accepted with its three recommendations: core stays at top level; `extract_checkup_readings` in `processing/readings.py`; shims carry public names plus `_meta`. Implementation complete; waiting for `/iflow-close`.
+Plan accepted with its three recommendations: core stays at top level; `extract_checkup_readings` in `processing/readings.py`; shims carry public names plus `_meta`. Implemented and closed via `/iflow-close` (PR to `main`, `Closes #45`).
 
 ## What's done
 
@@ -33,4 +33,4 @@ Plan accepted with its three recommendations: core stays at top level; `extract_
 
 ## Remaining work
 
-- `/iflow-close`: changelog trailers, PR, merge.
+- None for #45. Next in the connector order: #43 → #44 → #46 (#47 independent).

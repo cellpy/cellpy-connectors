@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from cellpy_connectors.batbase.mcp.tools import READ_ONLY, register
+from cellpy_connectors.batbase.mcp.tools import BATBASE_API_PAGE_SIZE, READ_ONLY, register
 
-__all__ = ["READ_ONLY", "register"]
+__all__ = ["BATBASE_API_PAGE_SIZE", "READ_ONLY", "register"]

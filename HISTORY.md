@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+* **BatBase User MCP**: map BatBase `ProjectSerializer` `pk`/`project_name` into
+  tool `id`/`name`; keep genuine null `project` on unassigned cells while
+  surfacing assigned project ids; honour tool `page`/`page_size` by remapping
+  onto BatBase's fixed API page size (the query param is ignored); raise MCP
+  `ToolError` so HTTP/auth failures return `isError: true` without leaking
+  long/sensitive payloads.
+
 ## [0.2.0] - 2026-12-06
 
 * **State of charge on process**: `process` adds cellpy's `add_soc` summary

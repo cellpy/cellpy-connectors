@@ -93,6 +93,18 @@ only-include = [
 minversion = "6.0"
 testpaths = ["tests"]
 addopts = "-v"
+# Every filter names its message and module, with a reason (#65). Nothing is
+# ignored by category alone: a new warning from this package must still show.
+filterwarnings = [
+    # cellpy's PEC loader says this on every file: it is about cellpy's own
+    # test status for raw limits, not about our fixtures.
+    "ignore:raw limits have not been subject for testing yet:UserWarning:cellpy.readers.instruments.pec_csv",
+    # cellpy's Arbin loader looks for an optional database driver on import;
+    # it is not installed and not needed (the fixtures are PEC).
+    "ignore:COULD NOT LOAD DBLOADER!:ImportWarning:cellpy.readers.instruments.arbin_res",
+    # A deprecation raised by this package's own modules is a test failure.
+    "error::DeprecationWarning:cellpy_connectors(\\..*)?$",
+]
 
 [tool.ruff]
 target-version = "py313"

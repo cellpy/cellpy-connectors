@@ -400,7 +400,8 @@ def test_without_metadata_ce_is_inverted_and_c_rate_is_absurd(cellpy, tmp_path):
     assert summary["charge_c_rate"].iloc[0] > 1e6
 
 
-def test_commercial_metadata_fixes_ce_and_c_rate_single_file(cellpy, tmp_path):
+def test_commercial_metadata_fixes_ce_and_c_rate_single_file(cellpy, tmp_path, monkeypatch):
+    monkeypatch.setenv("CELLPY_CONNECTORS_SOC_REANCHOR", "off")  # not under test; the fixture has no C/20 checkup
     target = _process_real(tmp_path, _commercial(), ["Test13310.csv"])
     cell = cellpy.get(str(target))
     summary = _summary(cell)
@@ -413,7 +414,8 @@ def test_commercial_metadata_fixes_ce_and_c_rate_single_file(cellpy, tmp_path):
     assert summary["discharge_c_rate"].tolist() == pytest.approx([0.249] * 3, abs=1e-3)
 
 
-def test_commercial_metadata_fixes_ce_and_c_rate_cell_level(cellpy, tmp_path):
+def test_commercial_metadata_fixes_ce_and_c_rate_cell_level(cellpy, tmp_path, monkeypatch):
+    monkeypatch.setenv("CELLPY_CONNECTORS_SOC_REANCHOR", "off")  # not under test; the fixture has no C/20 checkup
     names = ["Test13310.csv", "Test13311.csv"]
     target = tmp_path / "SK05A30027.cellpy"
     spec = CellpyTargetSpec(target=str(target), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names))

@@ -8,6 +8,7 @@ OCV that ``checkup_readings`` takes from the last raw row) must match.
 from __future__ import annotations
 
 import shutil
+import warnings
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ from cellpy_connectors.batbase_results import (  # noqa: E402
 )
 from cellpy_connectors.processing.files import default_open_built  # noqa: E402
 from cellpy_connectors.processing.read import _default_load_cellpy  # noqa: E402
+from cellpy_connectors.processing.soc import reanchor_supported  # noqa: E402
 from tests._process import process_test  # noqa: E402
 
 PEC_DIR = Path(__file__).parent / "data" / "pec_multiple_tests"
@@ -312,15 +314,32 @@ class CommercialClient(Client):
         }
 
 
+#: What cellpy may say while re-anchoring these raws (and on every PEC load); anything else fails.
+_CELLPY_RPT_AND_LOADER_WARNINGS = (
+    "matched no blocks",
+    "has no finite step c_rate",
+    "raw limits have not been subject for testing yet",
+)
+
+
 def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
     target = tmp_path / "processed" / "cell.cellpy"
     client = CommercialClient(raws[0])
-    result = process_test(
-        client,
-        25195,
-        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
-        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)),
-    )
+    # The default re-anchoring looks for C/20 checkups; these raws have none, and cellpy says so.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = process_test(
+            client,
+            25195,
+            path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+            cellpy_target=CellpyTargetSpec(
+                target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)
+            ),
+        )
+    messages = [str(w.message) for w in caught]
+    if reanchor_supported():
+        assert any("matched no blocks" in m for m in messages)
+    assert all(any(known in m for known in _CELLPY_RPT_AND_LOADER_WARNINGS) for m in messages), messages
 
     assert result.ok, result.error
     # A cell-level file counts one state of charge across its tests.

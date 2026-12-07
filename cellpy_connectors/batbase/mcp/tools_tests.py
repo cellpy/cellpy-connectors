@@ -1,0 +1,86 @@
+"""BatBase MCP tools: tests (experiments): list and detail."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.mcpserver import Context
+
+from cellpy_connectors.batbase.mcp.common import DATA_TAG, READ_ONLY, entity_id, list_page, run_tool
+
+
+def register_test_tools(server) -> None:
+    """Register ``bb_list_tests``, ``bb_get_test``, in this order."""
+    _add_bb_list_tests(server)
+    _add_bb_get_test(server)
+
+
+def _add_bb_list_tests(server) -> None:
+    @server.tool(annotations=READ_ONLY)
+    def bb_list_tests(
+        ctx: Context,
+        cell: int | None = None,
+        campaign: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        """List electrochemical experiments (tests)."""
+
+        def call(client):
+            filters: dict[str, Any] = {}
+            if cell is not None:
+                filters["device"] = cell
+            if campaign:
+                filters["campaign"] = campaign
+            items, meta = list_page(client, "test-experiment", page=page, page_size=page_size, **filters)
+            return {
+                "items": [
+                    {
+                        "id": entity_id(t),
+                        "label": t.get("label") or t.get("name") or t.get("external_test_id"),
+                        "status": t.get("status"),
+                        "device": t.get("device"),
+                    }
+                    for t in items
+                ],
+                **meta,
+            }
+
+        return run_tool(
+            "bb_list_tests",
+            ctx,
+            {"cell": cell, "campaign": campaign, "page": page},
+            call,
+        )
+
+
+def _add_bb_get_test(server) -> None:
+    @server.tool(annotations=READ_ONLY)
+    def bb_get_test(ctx: Context, id: int) -> dict[str, Any]:
+        """Experiment detail including specific_basis and nested file URIs."""
+
+        def call(client):
+            row = client.get(f"test-experiment/{id}")
+            files = [
+                {
+                    "id": f.get("id"),
+                    "kind": f.get("kind"),
+                    "uri": f.get("uri"),
+                    "order": f.get("order"),
+                    "size": f.get("size"),
+                    "mtime": f.get("mtime"),
+                }
+                for f in (row.get("files") or [])
+            ]
+            return {
+                "id": row.get("id"),
+                "label": row.get("label") or row.get("name") or row.get("external_test_id"),
+                "status": row.get("status"),
+                "device": row.get("device"),
+                "device_uuid": row.get("device_uuid"),
+                "specific_basis": row.get("specific_basis"),
+                "files": files,
+                "data_tag": DATA_TAG,
+            }
+
+        return run_tool("bb_get_test", ctx, {"id": id}, call)

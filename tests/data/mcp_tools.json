@@ -1,0 +1,648 @@
+[
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Confirm the Bearer / credentials work; return host + project membership summary.",
+    "input_schema": {
+      "properties": {},
+      "title": "bb_whoamiArguments",
+      "type": "object"
+    },
+    "name": "bb_whoami",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_whoamiDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "List projects the token user may see.",
+    "input_schema": {
+      "properties": {
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Search"
+        }
+      },
+      "title": "bb_list_projectsArguments",
+      "type": "object"
+    },
+    "name": "bb_list_projects",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_projectsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Find cells by search / project (page_size capped at 50).",
+    "input_schema": {
+      "properties": {
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "q": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Q"
+        }
+      },
+      "title": "bb_find_cellsArguments",
+      "type": "object"
+    },
+    "name": "bb_find_cells",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_find_cellsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Cell metadata by id (404 from BatBase if outside membership).",
+    "input_schema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "bb_get_cellArguments",
+      "type": "object"
+    },
+    "name": "bb_get_cell",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_get_cellDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "List electrochemical experiments (tests).",
+    "input_schema": {
+      "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cell"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        }
+      },
+      "title": "bb_list_testsArguments",
+      "type": "object"
+    },
+    "name": "bb_list_tests",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_testsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Experiment detail including specific_basis and nested file URIs.",
+    "input_schema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "bb_get_testArguments",
+      "type": "object"
+    },
+    "name": "bb_get_test",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_get_testDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "List test protocols.",
+    "input_schema": {
+      "properties": {
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Search"
+        }
+      },
+      "title": "bb_list_protocolsArguments",
+      "type": "object"
+    },
+    "name": "bb_list_protocols",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_protocolsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Protocol detail with versions summary.",
+    "input_schema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "bb_get_protocolArguments",
+      "type": "object"
+    },
+    "name": "bb_get_protocol",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_get_protocolDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "List slurries visible to the token user.",
+    "input_schema": {
+      "properties": {
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        }
+      },
+      "title": "bb_list_slurriesArguments",
+      "type": "object"
+    },
+    "name": "bb_list_slurries",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_slurriesDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Slurry composition summary.",
+    "input_schema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "bb_get_slurryArguments",
+      "type": "object"
+    },
+    "name": "bb_get_slurry",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_get_slurryDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Check-up / observation readings.",
+    "input_schema": {
+      "properties": {
+        "experiment": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Experiment"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "title": "bb_list_readingsArguments",
+      "type": "object"
+    },
+    "name": "bb_list_readings",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_readingsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "File pointers for one experiment (URIs only — no bytes).",
+    "input_schema": {
+      "properties": {
+        "experiment": {
+          "title": "Experiment",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "experiment"
+      ],
+      "title": "bb_list_filesArguments",
+      "type": "object"
+    },
+    "name": "bb_list_files",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_list_filesDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Whether a cellpy file pointer exists and the latest ProcessingRun outcome.",
+    "input_schema": {
+      "properties": {
+        "cell": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cell"
+        },
+        "experiment": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Experiment"
+        }
+      },
+      "title": "bb_cellpy_statusArguments",
+      "type": "object"
+    },
+    "name": "bb_cellpy_status",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_cellpy_statusDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Poll ``/api/test-experiment/<id>/summary/``; return a capped slice.\n\nNever loads raw cycler series into this process. ``max_rows`` ≤ 50.\n",
+    "input_schema": {
+      "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "cycles": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cycles"
+        },
+        "experiment": {
+          "title": "Experiment",
+          "type": "integer"
+        },
+        "max_rows": {
+          "default": 20,
+          "title": "Max Rows",
+          "type": "integer"
+        },
+        "poll_attempts": {
+          "default": 5,
+          "title": "Poll Attempts",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "experiment"
+      ],
+      "title": "bb_summary_previewArguments",
+      "type": "object"
+    },
+    "name": "bb_summary_preview",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_summary_previewDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Server-side search across one allowed entity.",
+    "input_schema": {
+      "properties": {
+        "entity": {
+          "default": "cell",
+          "title": "Entity",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 20,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "q": {
+          "title": "Q",
+          "type": "string"
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "title": "bb_searchArguments",
+      "type": "object"
+    },
+    "name": "bb_search",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_searchDictOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+]

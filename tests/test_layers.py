@@ -23,10 +23,6 @@ import pytest
 PACKAGE = Path(__file__).resolve().parents[1] / "cellpy_connectors"
 MAX_LINES = 620
 
-#: Known exceptions with their limit. ``register()`` holds one nested function
-#: per MCP tool; #51 grew it past the limit. Split it rather than raise this.
-LONG_MODULES = {"batbase/mcp/tools.py": 700}
-
 #: Modules that ``processing/`` must not import (BatBase, under old and new paths).
 BATBASE_MODULES = (
     "cellpy_connectors.batbase",
@@ -98,7 +94,7 @@ def test_no_private_names_imported_across_modules() -> None:
 
 def test_no_module_is_too_long() -> None:
     sizes = {str(p.relative_to(PACKAGE)): len(p.read_text(encoding="utf-8").splitlines()) for p in _modules()}
-    assert {name: n for name, n in sizes.items() if n > LONG_MODULES.get(name, MAX_LINES)} == {}
+    assert {name: n for name, n in sizes.items() if n > MAX_LINES} == {}
 
 
 @pytest.mark.parametrize("name", OLD_PATHS)

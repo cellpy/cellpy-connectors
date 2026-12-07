@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from cellpy_connectors.batbase import BatBaseClient
+from cellpy_connectors.batbase_mcp import session as session_mod
 from cellpy_connectors.batbase_mcp.session import (
     PAGE_SIZE_MAX,
     McpAuthError,
@@ -16,7 +17,6 @@ from cellpy_connectors.batbase_mcp.session import (
     client_for,
     resolve_bearer,
 )
-from cellpy_connectors.batbase_mcp import session as session_mod
 
 
 class _Resp:

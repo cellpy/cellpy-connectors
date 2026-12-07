@@ -138,7 +138,7 @@ def test_process_posts_readings_with_the_source(tmp_path):
 def test_dry_run_posts_nothing(tmp_path):
     (tmp_path / "a.csv").write_text("x")
     client = FakeClient({7: _row(_file(str(tmp_path / "a.csv")))})
-    result = process_test(client, 7, dry_run=True, path_map=[], load=lambda p, l: "c", extract=lambda c: [FakeReading("ocv", 1, "V")])
+    result = process_test(client, 7, dry_run=True, path_map=[], load=lambda paths, loader: "c", extract=lambda c: [FakeReading("ocv", 1, "V")])
     assert result.ok and result.readings and not client.posted
 
 
@@ -160,7 +160,7 @@ def test_auth_errors_are_raised(tmp_path):
     (tmp_path / "a.csv").write_text("x")
     client = FakeClient({7: _row(_file(str(tmp_path / "a.csv")))}, fail_post=BatBaseAuthError("no write scope"))
     with pytest.raises(BatBaseAuthError):
-        process_test(client, 7, path_map=[], load=lambda p, l: "c", extract=lambda c: [FakeReading("ocv", 1, "V")])
+        process_test(client, 7, path_map=[], load=lambda paths, loader: "c", extract=lambda c: [FakeReading("ocv", 1, "V")])
 
 
 def test_cli_process_reports_each_test_and_fails_if_one_failed(monkeypatch, tmp_path):
@@ -174,7 +174,7 @@ def test_cli_process_reports_each_test_and_fails_if_one_failed(monkeypatch, tmp_
     monkeypatch.setattr(
         results,
         "process_test",
-        lambda *a, **k: original(*a, load=lambda p, l: "cell", extract=lambda c: [FakeReading("ocv", 3.5, "V")], **k),
+        lambda *a, **k: original(*a, load=lambda paths, loader: "cell", extract=lambda c: [FakeReading("ocv", 3.5, "V")], **k),
     )
 
     outcome = CliRunner().invoke(cli.app, ["batbase", "process", "7", "8", "--json", "--path-map", ""])
@@ -794,7 +794,7 @@ def test_streamed_target_outside_root_is_refused_before_building(tmp_path):
     root = tmp_path / "processed"
     root.mkdir()
     streaming = FakeStreaming()
-    result, client, _ = _streamed_create(
+    result, _client, _ = _streamed_create(
         tmp_path, streaming, target=root / ".." / "escaped.cellpy", cellpy_root=root
     )
     assert not result.ok

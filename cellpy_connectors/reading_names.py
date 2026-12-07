@@ -50,7 +50,7 @@ class ReadingOptions:
     balance_tolerance: float | None = None
 
     @classmethod
-    def from_env(cls, environ: dict[str, str] | None = None) -> "ReadingOptions":
+    def from_env(cls, environ: dict[str, str] | None = None) -> ReadingOptions:
         env = os.environ if environ is None else environ
         policy = env.get(CYCLE_POLICY_ENV_VAR)
         if policy is not None:
@@ -108,9 +108,7 @@ def checkup_supports(*, rates: bool = False, cycle_policy: bool = False) -> bool
     has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     if rates and "rates" not in params and not has_var_kw:
         return False
-    if cycle_policy and "cycle_policy" not in params and not has_var_kw:
-        return False
-    return True
+    return not (cycle_policy and "cycle_policy" not in params and not has_var_kw)
 
 
 def _require_rates() -> None:
@@ -188,7 +186,7 @@ def parse_reading_names_json(text: str) -> dict[int, list[dict[str, Any]]]:
     return out
 
 
-def _validate_rules(rules: Any, *, where: str) -> list[dict[str, Any]]:
+def _validate_rules(rules: Any, *, where: str) -> list[dict[str, Any]]:  # noqa: C901 - typed ReadingRule in #43
     if not isinstance(rules, list):
         raise ReadingNamesError(f"{where}: rules must be a list")
     cleaned: list[dict[str, Any]] = []
@@ -206,10 +204,9 @@ def _validate_rules(rules: Any, *, where: str) -> list[dict[str, Any]]:
         cycles, step, rate = rule.get("cycles"), rule.get("step"), rule.get("rate")
         if cycles is not None and step is not None:
             raise ReadingNamesError(f"{where} rule {n}: give either 'cycles' or 'step', not both")
-        if cycles is None and step is None and rate is None:
-            # Allow name-only when the name itself carries a rate token.
-            if split_rated_name(name) is None:
-                raise ReadingNamesError(f"{where} rule {n}: give 'cycles', 'step', or 'rate'")
+        # Allow name-only when the name itself carries a rate token.
+        if cycles is None and step is None and rate is None and split_rated_name(name) is None:
+            raise ReadingNamesError(f"{where} rule {n}: give 'cycles', 'step', or 'rate'")
         if cycles is not None:
             expand_cycles(cycles)  # validate
         if step is not None and (
@@ -301,7 +298,7 @@ def _filter_base(readings, base: str) -> list:
     return [r for r in readings if r.name == base]
 
 
-def extract_checkup_readings(
+def extract_checkup_readings(  # noqa: C901 - typed rules in #43
     cell,
     *,
     rules: Sequence[Mapping[str, Any]] | None = None,
@@ -348,6 +345,7 @@ def extract_checkup_readings(
     rated_capacity_posted = False
 
     for rule in cycle_rules:
+        chosen: int | None
         if rule.get("cycles") is not None:
             cycles = expand_cycles(str(rule["cycles"]))
             if not cycles:
@@ -385,18 +383,14 @@ def extract_checkup_readings(
         for entry in rates_arg:
             token = entry["rate"]
             prior = seen_tokens.get(token)
-            if prior is None:
-                seen_tokens[token] = entry
-            elif "rate_tolerance" in entry and "rate_tolerance" not in prior:
+            if prior is None or ("rate_tolerance" in entry and "rate_tolerance" not in prior):
                 seen_tokens[token] = entry
         rated = checkup(cell, rates=list(seen_tokens.values()), **kwargs)
         for reading in rated:
             parsed = split_rated_name(reading.name)
             if parsed is None:
                 # ocv / dc_resistance / anonymous leftovers
-                if reading.name in {"ocv", "dc_resistance"}:
-                    collected.append(reading)
-                elif reading.name in {"capacity", "charge_capacity"} and not rated_capacity_posted:
+                if reading.name in {"ocv", "dc_resistance"} or (reading.name in {"capacity", "charge_capacity"} and not rated_capacity_posted):
                     collected.append(reading)
                 continue
             base, token = parsed
@@ -411,9 +405,7 @@ def extract_checkup_readings(
         # Still want ocv / dc_resistance from the default cycle choice once.
         extras = checkup(cell, **kwargs)
         for reading in extras:
-            if reading.name in {"ocv", "dc_resistance"}:
-                collected.append(reading)
-            elif (
+            if reading.name in {"ocv", "dc_resistance"} or (
                 reading.name in {"capacity", "charge_capacity"}
                 and not rated_capacity_posted
             ):

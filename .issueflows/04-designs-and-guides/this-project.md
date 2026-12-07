@@ -20,8 +20,14 @@ and its cellpy `MetadataSource` adapter (`cellpy_connectors.batbase_source`).
 
 ```bash
 uv sync
+uv run ruff check .   # lint (rules listed in pyproject.toml)
+uv run mypy           # type check (cellpy_connectors/)
 uv run pytest
 ```
+
+ruff and mypy are pinned in the `dev` group and run in CI (#42). Functions
+above complexity 15 carry `# noqa: C901` naming the issue that splits them;
+intentional broad `except Exception` carries `# noqa: BLE001` with a reason.
 
 Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 (#1058 / #1059) is importable in the same env. Install sibling cellpy with
@@ -46,9 +52,10 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 
 - **Static version (uv):** `[project] version` lives in `pyproject.toml`
   (currently `0.2.0`). Bump with `uv version --bump <level>` before the
-  release commit; keep `cellpy_connectors.__version__` in sync.
+  release commit. `cellpy_connectors.__version__` (and the MCP package's)
+  read it from the installed metadata, so there is nothing else to edit (#42).
 - **HISTORY.md** records user-facing changes; GitHub Release notes copy from it.
-- **CI:** `.github/workflows/ci.yml` (pytest + `uv build` + `twine check`).
+- **CI:** `.github/workflows/ci.yml` (ruff + mypy + pytest + `uv build` + `twine check`).
 - **Publish:** Trusted Publishing via `.github/workflows/release.yml` on
   `release: published` (`pypi` environment) and optional TestPyPI dry run
   (`publish-testpypi.yml`, `workflow_dispatch`, `testpypi` environment).

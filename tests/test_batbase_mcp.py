@@ -123,20 +123,46 @@ def test_bb_list_projects_via_fake_client():
     assert meta["count"] == 1
 
 
-def test_page_honors_page_size_cap():
-    """BatBase PAGE_SIZE is fixed at 10; MCP must truncate to the tool page_size."""
+def test_list_page_honors_page_size_without_skipping_rows():
+    """Logical page_size remaps onto BatBase's fixed API pages (size 10)."""
     pytest.importorskip("mcp")
     from cellpy_connectors.batbase_mcp import tools as tools_mod
 
-    payload = {
-        "count": 100,
-        "next": "http://example.test/api/cell/?page=2",
-        "results": [{"id": i, "name": f"c{i}", "project": 10} for i in range(1, 11)],
-    }
-    items, meta = tools_mod._page(payload, page_size=5)
-    assert len(items) == 5
-    assert meta["next"] is True
-    assert [c["id"] for c in items] == [1, 2, 3, 4, 5]
+    rows = [{"id": i, "name": f"c{i}", "project": 10} for i in range(1, 26)]
+
+    class _Client:
+        def get(self, endpoint: str, **params: Any):
+            assert endpoint == "cell"
+            page = int(params.get("page", 1))
+            start = (page - 1) * tools_mod.BATBASE_API_PAGE_SIZE
+            chunk = rows[start : start + tools_mod.BATBASE_API_PAGE_SIZE]
+            nxt = (
+                f"http://example.test/api/cell/?page={page + 1}"
+                if start + tools_mod.BATBASE_API_PAGE_SIZE < len(rows)
+                else None
+            )
+            return {"count": len(rows), "next": nxt, "results": chunk}
+
+    client = _Client()
+    page1, meta1 = tools_mod._list_page(client, "cell", page=1, page_size=5)
+    assert [c["id"] for c in page1] == [1, 2, 3, 4, 5]
+    assert meta1["next"] is True
+    assert meta1["count"] == 25
+
+    page2, meta2 = tools_mod._list_page(client, "cell", page=2, page_size=5)
+    assert [c["id"] for c in page2] == [6, 7, 8, 9, 10]
+    assert meta2["next"] is True
+
+    page3, _ = tools_mod._list_page(client, "cell", page=3, page_size=5)
+    assert [c["id"] for c in page3] == [11, 12, 13, 14, 15]
+
+    wide, meta_wide = tools_mod._list_page(client, "cell", page=1, page_size=20)
+    assert [c["id"] for c in wide] == list(range(1, 21))
+    assert meta_wide["next"] is True
+
+    last, meta_last = tools_mod._list_page(client, "cell", page=5, page_size=5)
+    assert [c["id"] for c in last] == [21, 22, 23, 24, 25]
+    assert meta_last["next"] is False
 
 
 def test_project_ref_keeps_null_and_reads_assigned():

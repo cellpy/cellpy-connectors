@@ -4,9 +4,10 @@
 
 * **BatBase User MCP**: map BatBase `ProjectSerializer` `pk`/`project_name` into
   tool `id`/`name`; keep genuine null `project` on unassigned cells while
-  surfacing assigned project ids; honour tool `page_size` by truncating (BatBase
-  pagination ignores the query param); raise MCP `ToolError` so HTTP/auth
-  failures return `isError: true` without leaking long/sensitive payloads.
+  surfacing assigned project ids; honour tool `page`/`page_size` by remapping
+  onto BatBase's fixed API page size (the query param is ignored); raise MCP
+  `ToolError` so HTTP/auth failures return `isError: true` without leaking
+  long/sensitive payloads.
 
 ## [0.2.0] - 2026-12-06
 

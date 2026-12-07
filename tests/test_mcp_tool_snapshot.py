@@ -1,9 +1,9 @@
 """Snapshot of the BatBase MCP tools as clients see them (#55).
 
 For every tool of `build_server()`, in registration order: name, title,
-description, input and output schemas, and annotations. The snapshot was taken before ``tools.py`` was
-split into modules per tool area; a difference here is a change MCP clients
-would see. To add a tool on purpose, regenerate with
+description, input and output schemas, and annotations. The snapshot was
+taken before ``tools.py`` was split into modules per tool area; a difference
+here is a change MCP clients would see. To add a tool on purpose, regenerate with
 ``uv run python -m tests.test_mcp_tool_snapshot --regen`` and review the diff.
 """
 

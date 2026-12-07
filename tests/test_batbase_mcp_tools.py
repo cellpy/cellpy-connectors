@@ -3,7 +3,7 @@
 The tools are the functions registered on a server from `build_server()`,
 called with ``ctx=None`` (outside an HTTP request ``ctx.headers`` is not
 available; the tools then build their client without request headers).
-``client_for`` is replaced by a fake client that answers per endpoint.
+``common.client_for`` is replaced by a fake client that answers per endpoint.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ pytest.importorskip("mcp")
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from cellpy_connectors.batbase.mcp import tools as tools_mod
+from cellpy_connectors.batbase.mcp import common, tools_data
 from cellpy_connectors.batbase.mcp.server import build_server
 from cellpy_connectors.batbase.mcp.session import PAGE_SIZE_MAX, McpAuthError, RateLimiter
 from cellpy_connectors.errors import ConnectorError
 
-TAG = tools_mod._DATA_TAG
+TAG = common.DATA_TAG
 ALL_TOOLS = {
     "bb_whoami",
     "bb_list_projects",
@@ -74,7 +74,7 @@ def run(monkeypatch) -> Callable[..., Any]:
     server = build_server()
 
     def call(client: FakeClient, tool: str, /, **arguments: Any) -> Any:
-        monkeypatch.setattr(tools_mod, "client_for", lambda headers=None, **kw: client)
+        monkeypatch.setattr(common, "client_for", lambda headers=None, **kw: client)
         return server._tool_manager.get_tool(tool).fn(None, **arguments)
 
     return call
@@ -200,8 +200,8 @@ def test_page_size_is_clamped(run, asked, expected):
     rows = [{"id": i, "name": f"c{i}"} for i in range(200)]
 
     def cells(params):
-        start = (params["page"] - 1) * tools_mod.BATBASE_API_PAGE_SIZE
-        chunk = rows[start : start + tools_mod.BATBASE_API_PAGE_SIZE]
+        start = (params["page"] - 1) * common.BATBASE_API_PAGE_SIZE
+        chunk = rows[start : start + common.BATBASE_API_PAGE_SIZE]
         return page(*chunk, count=len(rows), nxt="more" if start + len(chunk) < len(rows) else None)
 
     answer = run(FakeClient({"cell": cells}), "bb_find_cells", page_size=asked)
@@ -244,7 +244,7 @@ def test_summary_preview_slices_rows(run):
 
 
 def test_summary_preview_polls_then_reads(run, monkeypatch):
-    monkeypatch.setattr(tools_mod.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(tools_data.time, "sleep", lambda seconds: None)
     answers = iter([{"poll": "/api/x/summary/?request=abc"}, {"data": [{"cycle": 1}]}])
     client = FakeClient({"test-experiment/3/summary": lambda params: next(answers)})
     answer = run(client, "bb_summary_preview", experiment=3, columns="cycle", cycles="1-5")
@@ -253,7 +253,7 @@ def test_summary_preview_polls_then_reads(run, monkeypatch):
 
 
 def test_summary_preview_still_pending_and_other_shapes(run, monkeypatch):
-    monkeypatch.setattr(tools_mod.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(tools_data.time, "sleep", lambda seconds: None)
     pending = run(
         FakeClient({"test-experiment/3/summary": {"poll": "/again", "status": "queued"}}),
         "bb_summary_preview",
@@ -298,7 +298,7 @@ def test_rate_limit_errors_become_tool_errors(run, monkeypatch):
         raise McpAuthError("Rate limit exceeded (60/min). Wait and retry.")
 
     server = build_server()
-    monkeypatch.setattr(tools_mod, "client_for", limited)
+    monkeypatch.setattr(common, "client_for", limited)
     with pytest.raises(ToolError, match="Rate limit exceeded"):
         server._tool_manager.get_tool("bb_list_projects").fn(None)
 

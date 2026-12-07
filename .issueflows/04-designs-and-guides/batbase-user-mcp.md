@@ -17,5 +17,12 @@ tokens seen in the last minute. Over budget → `McpAuthError` → MCP tool erro
 Tools and the entry point are covered by `tests/test_batbase_mcp_tools.py`
 (called as registered functions with `ctx=None`; `client_for` faked).
 
+**Module layout (#55):** `tools.register()` calls one `register_*` per area, in
+the order clients list the tools: `tools_projects`, `tools_tests`,
+`tools_materials`, `tools_data`, `tools_search`. Each tool has its own
+`_add_<tool>(server)` function (keeps every function small); shared helpers
+(annotations, untrusted-text tag, paging, `run_tool` error handling) are in
+`common`. `tests/test_mcp_tool_snapshot.py` pins names, schemas and order.
+
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).

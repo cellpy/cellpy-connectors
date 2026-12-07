@@ -103,7 +103,7 @@ def test_tools_registered_and_whoami_read_only():
 
 def test_bb_list_projects_via_fake_client():
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
 
     fake = _FakeSession(
         {
@@ -116,16 +116,16 @@ def test_bb_list_projects_via_fake_client():
         }
     )
     client = BatBaseClient("http://example.test", anonymous=True, session=fake)
-    items, meta = tools_mod._page(client.get("project"))
-    assert tools_mod._entity_id(items[0]) == 7
-    assert tools_mod._project_summary(items[0]) == {"id": 7, "name": "SAL"}
+    items, meta = common_mod._page(client.get("project"))
+    assert common_mod.entity_id(items[0]) == 7
+    assert common_mod.project_summary(items[0]) == {"id": 7, "name": "SAL"}
     assert meta["count"] == 1
 
 
 def test_list_page_honors_page_size_without_skipping_rows():
     """Logical page_size remaps onto BatBase's fixed API pages (size 10)."""
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
 
     rows = [{"id": i, "name": f"c{i}", "project": 10} for i in range(1, 26)]
 
@@ -133,33 +133,33 @@ def test_list_page_honors_page_size_without_skipping_rows():
         def get(self, endpoint: str, **params: Any):
             assert endpoint == "cell"
             page = int(params.get("page", 1))
-            start = (page - 1) * tools_mod.BATBASE_API_PAGE_SIZE
-            chunk = rows[start : start + tools_mod.BATBASE_API_PAGE_SIZE]
+            start = (page - 1) * common_mod.BATBASE_API_PAGE_SIZE
+            chunk = rows[start : start + common_mod.BATBASE_API_PAGE_SIZE]
             nxt = (
                 f"http://example.test/api/cell/?page={page + 1}"
-                if start + tools_mod.BATBASE_API_PAGE_SIZE < len(rows)
+                if start + common_mod.BATBASE_API_PAGE_SIZE < len(rows)
                 else None
             )
             return {"count": len(rows), "next": nxt, "results": chunk}
 
     client = _Client()
-    page1, meta1 = tools_mod._list_page(client, "cell", page=1, page_size=5)
+    page1, meta1 = common_mod.list_page(client, "cell", page=1, page_size=5)
     assert [c["id"] for c in page1] == [1, 2, 3, 4, 5]
     assert meta1["next"] is True
     assert meta1["count"] == 25
 
-    page2, meta2 = tools_mod._list_page(client, "cell", page=2, page_size=5)
+    page2, meta2 = common_mod.list_page(client, "cell", page=2, page_size=5)
     assert [c["id"] for c in page2] == [6, 7, 8, 9, 10]
     assert meta2["next"] is True
 
-    page3, _ = tools_mod._list_page(client, "cell", page=3, page_size=5)
+    page3, _ = common_mod.list_page(client, "cell", page=3, page_size=5)
     assert [c["id"] for c in page3] == [11, 12, 13, 14, 15]
 
-    wide, meta_wide = tools_mod._list_page(client, "cell", page=1, page_size=20)
+    wide, meta_wide = common_mod.list_page(client, "cell", page=1, page_size=20)
     assert [c["id"] for c in wide] == list(range(1, 21))
     assert meta_wide["next"] is True
 
-    last, meta_last = tools_mod._list_page(client, "cell", page=5, page_size=5)
+    last, meta_last = common_mod.list_page(client, "cell", page=5, page_size=5)
     assert [c["id"] for c in last] == [21, 22, 23, 24, 25]
     assert meta_last["next"] is False
 
@@ -167,7 +167,7 @@ def test_list_page_honors_page_size_without_skipping_rows():
 def test_list_page_past_end_returns_empty_not_error():
     """BatBase 404s invalid pages; MCP should return [] / next=false."""
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
     from cellpy_connectors.errors import ConnectorError
 
     rows = [{"id": i} for i in range(1, 11)]
@@ -184,7 +184,7 @@ def test_list_page_past_end_returns_empty_not_error():
             }
 
     # page=3, page_size=5 → BatBase API page 2 → past-end 404 → empty.
-    items, meta = tools_mod._list_page(_Client(), "cell", page=3, page_size=5)
+    items, meta = common_mod.list_page(_Client(), "cell", page=3, page_size=5)
     assert items == []
     assert meta["next"] is False
 
@@ -200,7 +200,7 @@ def test_list_page_past_end_returns_empty_not_error():
                 }
             raise ConnectorError("Invalid page.", status_code=404)
 
-    wide, meta_wide = tools_mod._list_page(_Partial(), "cell", page=1, page_size=20)
+    wide, meta_wide = common_mod.list_page(_Partial(), "cell", page=1, page_size=20)
     assert [c["id"] for c in wide] == list(range(1, 11))
     assert meta_wide["next"] is False
 
@@ -208,7 +208,7 @@ def test_list_page_past_end_returns_empty_not_error():
 def test_list_page_api_page_one_404_still_raises():
     """Logical page>1 can still hit BatBase page 1; a real 404 must surface."""
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
     from cellpy_connectors.errors import ConnectorError
 
     class _Boom:
@@ -218,25 +218,25 @@ def test_list_page_api_page_one_404_still_raises():
 
     with pytest.raises(ConnectorError) as exc:
         # page=2, page_size=5 → start=5 → still BatBase API page 1 with skip.
-        tools_mod._list_page(_Boom(), "cell", page=2, page_size=5)
+        common_mod.list_page(_Boom(), "cell", page=2, page_size=5)
     assert exc.value.status_code == 404
 
 
 def test_project_ref_keeps_null_and_reads_assigned():
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
 
-    assert tools_mod._project_ref({"id": 1, "project": None}) is None
-    assert tools_mod._project_ref({"id": 2, "project": 10}) == 10
-    assert tools_mod._project_ref({"id": 3, "project": {"pk": 10}}) == 10
-    assert tools_mod._project_ref({"id": 4, "project_id": 12}) == 12
+    assert common_mod.project_ref({"id": 1, "project": None}) is None
+    assert common_mod.project_ref({"id": 2, "project": 10}) == 10
+    assert common_mod.project_ref({"id": 3, "project": {"pk": 10}}) == 10
+    assert common_mod.project_ref({"id": 4, "project_id": 12}) == 12
 
 
 def test_run_raises_tool_error_with_is_error_path(monkeypatch):
     pytest.importorskip("mcp")
     from mcp.server.mcpserver.exceptions import ToolError
 
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
     from cellpy_connectors.errors import ConnectorError
 
     class _Boom:
@@ -245,25 +245,25 @@ def test_run_raises_tool_error_with_is_error_path(monkeypatch):
     def fake_client_for(_headers=None, **_kwargs):
         return _Boom()
 
-    monkeypatch.setattr(tools_mod, "client_for", fake_client_for)
-    monkeypatch.setattr(tools_mod, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(common_mod, "client_for", fake_client_for)
+    monkeypatch.setattr(common_mod, "audit", lambda *a, **k: None)
 
     def boom(_client):
         raise ConnectorError("BatBase refused GET http://x/api/cell/9/ (404): Not found.")
 
     with pytest.raises(ToolError) as exc:
-        tools_mod._run("bb_get_cell", None, {"id": 9}, boom)
+        common_mod.run_tool("bb_get_cell", None, {"id": 9}, boom)
     assert "404" in str(exc.value)
     assert "Not found" in str(exc.value)
 
 
 def test_public_error_message_is_capped():
     pytest.importorskip("mcp")
-    from cellpy_connectors.batbase.mcp import tools as tools_mod
+    from cellpy_connectors.batbase.mcp import common as common_mod
 
-    long = "x" * (tools_mod._ERROR_MESSAGE_MAX + 50)
-    out = tools_mod._public_error_message(RuntimeError(long))
-    assert len(out) <= tools_mod._ERROR_MESSAGE_MAX + 1
+    long = "x" * (common_mod._ERROR_MESSAGE_MAX + 50)
+    out = common_mod._public_error_message(RuntimeError(long))
+    assert len(out) <= common_mod._ERROR_MESSAGE_MAX + 1
     assert out.endswith("…")
 
 

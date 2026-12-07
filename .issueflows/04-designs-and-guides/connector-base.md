@@ -1,6 +1,6 @@
 # Connector base
 
-**Issue:** cellpy-connectors#3
+**Issues:** cellpy-connectors#3 (base), #49 (extension point)
 
 ## Context
 
@@ -20,10 +20,15 @@ consumer and must not reimplement them.
 | `cellpy.metadata_sources` | not declared here; #2 registers the adapter |
 | HTTP | `requests` session, timeout 10s |
 | Retry | 3 attempts, backoff 0.5, statuses 429/500/502/503/504, methods GET/HEAD/OPTIONS |
-| 401/403 | `ConnectorAuthError` |
+| 401/403 | `ConnectorAuthError` (with `status_code`) |
 | Missing secret | `ConnectorCredentialsError` |
-| Other HTTP / network | `ConnectorError` |
-| Registry | shipped connectors register on import (`batbase` since #1); `cli._load_builtin_connectors()` imports them before `configure` |
+| Other HTTP / network | `ConnectorError`; `status_code` set when the server answered |
+| Registry | entry-point group `cellpy_connectors.connectors` → `ConnectorSpec`; shipped connectors use it too (`batbase = cellpy_connectors.batbase:SPEC`); loaded lazily, once (#49) |
+| Bad plugin | failed import, not a spec, name ≠ `spec.name`, reserved name (`ping`, `configure`), duplicate, or failing CLI factory → skipped with `RuntimeWarning` |
+| Connector CLI | optional `ConnectorSpec.cli` factory, mounted as `cellpy connectors <name>` by `cli.build_app()` |
+| Auth hook | `ApiClientBase.auth_headers()`, `refresh_auth()` (one retry after 401), `raise_for_status()` (connector messages) |
+| URL scope | requests outside `base_url` are refused, so auth headers never go to another host |
+| Env vars | `CELLPY_<NAME>_…` per connector |
 
 Headless machines skip `configure` and set environment variables. A missing
 keyring backend is "not stored", not a crash, when resolving. Storing still
@@ -37,3 +42,11 @@ fails with a message that names the env var.
   entry point.
 - Retry POST — rejected; token fetches in #1 must opt in so a failed POST is
   not sent twice by the base.
+- Hard-coded list of built-in connectors in `cli.py` (before #49) — replaced:
+  external packages could not add one, and every connector edited `cli.py`.
+- Register on import (`register(SPEC)` as a module side effect) — replaced by
+  the entry point: discovery no longer depends on import order.
+- A connector base class or plugin object with methods instead of a data
+  spec — not chosen: today a connector contributes credentials and a CLI;
+  a frozen dataclass keeps that explicit. Processing reuse comes through a
+  protocol (#44), not through the spec.

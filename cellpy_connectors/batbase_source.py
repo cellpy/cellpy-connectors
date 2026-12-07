@@ -400,5 +400,4 @@ class BatBaseMetadataSource:
 
 
 def _is_not_found(exc: ConnectorError) -> bool:
-    # ``ApiClientBase._raise_for_status`` formats "HTTP 404 from <url>".
-    return "HTTP 404 " in str(exc)
+    return exc.status_code == 404

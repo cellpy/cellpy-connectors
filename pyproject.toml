@@ -57,6 +57,11 @@ connectors = "cellpy_connectors.cli:app"
 [project.entry-points."cellpy.metadata_sources"]
 batbase = "cellpy_connectors.batbase_source:BatBaseMetadataSource"
 
+# Connectors: credentials for `configure` and an optional CLI sub-app
+# (cellpy_connectors.registry). Other packages add connectors the same way.
+[project.entry-points."cellpy_connectors.connectors"]
+batbase = "cellpy_connectors.batbase:SPEC"
+
 [project.scripts]
 batbase-mcp = "cellpy_connectors.batbase_mcp.__main__:main"
 

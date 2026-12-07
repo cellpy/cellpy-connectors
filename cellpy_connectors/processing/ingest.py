@@ -31,6 +31,33 @@ class CellpyTargetSpec:
     readings_tests: dict[int, tuple[str, ...]] | None = None
 
 
+@dataclass(frozen=True)
+class IngestInfo:
+    """How one test's raw files were turned into a cell; the result's ``ingest`` JSON.
+
+    ``path`` is ``"get"`` (one file loaded in memory) or ``"stream"``; ``mode``
+    the streamed ingest mode, ``None`` for ``"get"``. ``forced_stream`` says the
+    memory policy (not the target) chose streaming.
+    """
+
+    path: str
+    mode: str | None
+    forced_stream: bool
+    isolated: bool
+    chunk_rows: int | None
+    passthrough_columns: list[str] | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "mode": self.mode,
+            "forced_stream": self.forced_stream,
+            "isolated": self.isolated,
+            "chunk_rows": self.chunk_rows,
+            "passthrough_columns": self.passthrough_columns,
+        }
+
+
 # -- cell-level create / append / rebuild (#20) ---------------------------
 
 IngestMode = str  # "create" | "append" | "rebuild" | "skip"

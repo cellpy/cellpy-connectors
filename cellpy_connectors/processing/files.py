@@ -15,6 +15,7 @@ import os
 import shutil
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -45,6 +46,39 @@ def producer() -> str:
     cellpy_version = distribution_version("cellpy") or "unknown"
     ours = distribution_version("cellpy-connectors") or "unknown"
     return f"cellpy {cellpy_version}; cellpy-connectors {ours}"
+
+
+@dataclass(frozen=True)
+class CellpyWriteInfo:
+    """Where a ``.cellpy`` file goes and, once written, what was written.
+
+    ``written`` is ``False`` (and the stamp fields ``None``) until `stamped`
+    records the file on disk. `as_dict` is the result's ``cellpy`` JSON.
+    """
+
+    target: str
+    path: str
+    written: bool = False
+    size: int | None = None
+    mtime: str | None = None
+    producer: str | None = None
+    file_format: str | None = None
+
+    def stamped(self, destination: Path) -> CellpyWriteInfo:
+        """A copy marked written, with ``destination``'s size, mtime and the producer."""
+        size, mtime = file_stamp(destination)
+        return replace(self, written=True, size=size, mtime=mtime, producer=producer(), file_format="v9")
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "target": self.target,
+            "path": self.path,
+            "written": self.written,
+            "size": self.size,
+            "mtime": self.mtime,
+            "producer": self.producer,
+            "file_format": self.file_format,
+        }
 
 
 def ensure_inside(target: Path, root: Path) -> Path:

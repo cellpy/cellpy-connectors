@@ -93,7 +93,7 @@ def test_create_streams_the_whole_manifest(raws, tmp_path):
     result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws)})
 
     assert result.ok, result.error
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     oracle = _in_memory_campaign(raws)
     _assert_same_tables(target, oracle)
     assert result.readings == readings_payload(25195, checkup_readings(oracle))
@@ -205,7 +205,7 @@ def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_pa
         {"mode": "create", "manifest_uris": uris, "readings_tests": readings_tests},
     )
     assert result.ok, result.error
-    assert result.cellpy["written"] is True
+    assert result.cellpy.written is True
     assert [c.test_id for c in result.companion_results] == [25205, 25209]
 
     standalone = {
@@ -250,8 +250,8 @@ def test_big_single_file_streams_to_the_same_cell_as_get(raws, tmp_path, memory)
     )
 
     assert result.ok, result.error
-    assert result.ingest["path"] == "stream" and result.ingest["mode"] == "continuation"
-    assert result.ingest["chunk_rows"] == (memory.chunk_rows if memory.chunk_min_mib == 0 else None)
+    assert result.ingest.path == "stream" and result.ingest.mode == "continuation"
+    assert result.ingest.chunk_rows == (memory.chunk_rows if memory.chunk_min_mib == 0 else None)
     oracle = cellpy.get(str(raws[0]), instrument="pec_csv")
     _assert_same_tables(target, oracle)
     assert result.readings == readings_payload(25195, checkup_readings(oracle))
@@ -266,7 +266,7 @@ def test_chunked_create_then_append_matches_an_in_memory_campaign(raws, tmp_path
     target = tmp_path / "processed" / "cell.cellpy"
     first, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws[:2])}, memory=CHUNKED)
     assert first.ok, first.error
-    assert first.ingest["chunk_rows"] == 100
+    assert first.ingest.chunk_rows == 100
 
     second, _ = _process(
         raws,
@@ -276,7 +276,7 @@ def test_chunked_create_then_append_matches_an_in_memory_campaign(raws, tmp_path
     )
 
     assert second.ok, second.error
-    assert second.ingest["chunk_rows"] == 100
+    assert second.ingest.chunk_rows == 100
     oracle = _in_memory_campaign(raws)
     _assert_same_tables(target, oracle)
     assert second.readings == readings_payload(25195, checkup_readings(oracle))
@@ -289,7 +289,7 @@ def test_core_only_raw_keeps_steps_summary_and_readings(raws, tmp_path):
     result, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws)}, memory=memory)
 
     assert result.ok, result.error
-    assert result.ingest["passthrough_columns"] == []
+    assert result.ingest.passthrough_columns == []
     oracle = _in_memory_campaign(raws)
     _assert_same_tables(target, oracle)
     assert result.readings == readings_payload(25195, checkup_readings(oracle))
@@ -324,15 +324,15 @@ def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
 
     assert result.ok, result.error
     # A cell-level file counts one state of charge across its tests.
-    assert {k: result.soc[k] for k in ("added", "nominal", "carry_across_tests")} == {
+    assert {k: result.soc.as_dict()[k] for k in ("added", "nominal", "carry_across_tests")} == {
         "added": True,
         "nominal": "0.5 Ah",
         "carry_across_tests": True,
     }
     # Default re-anchoring at C/20 checkups: these raws have none, so the count is unchanged
     # (and a cellpy without add_soc(reanchor=) falls back to plain SoC).
-    assert result.soc["reanchor"]["mode"] == "rpt"
-    assert result.soc["reanchor"].get("anchors", 0) == 0
+    assert result.soc.as_dict()["reanchor"]["mode"] == "rpt"
+    assert result.soc.as_dict()["reanchor"].get("anchors", 0) == 0
     built = cellpy.get(str(target))
     summary = built.data.summary
     for name in ("soc_start", "soc_end", "ah_balance_start", "ah_balance_end"):
@@ -368,5 +368,5 @@ def test_soc_off_leaves_the_summary_without_soc(raws, tmp_path, monkeypatch):
     )
 
     assert result.ok, result.error
-    assert result.soc == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
+    assert result.soc.as_dict() == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
     assert "soc_end" not in cellpy.get(str(target)).data.summary.columns

@@ -55,7 +55,7 @@ def _experiment_nominal_capacity(row: dict[str, Any]) -> tuple[str, str] | None:
     return f"{value} {_pint_unit(unit)}", specifics
 
 
-def cell_metadata(row: dict[str, Any]) -> CellMetadata:  # noqa: C901 - simplify with typed models (#43)
+def cell_metadata(row: dict[str, Any]) -> CellMetadata:
     """Map an ``api/test-experiment/<id>/`` row to cellpy load metadata.
 
     ``specific_basis`` is an object for in-house lab cells and ``null`` for
@@ -77,37 +77,50 @@ def cell_metadata(row: dict[str, Any]) -> CellMetadata:  # noqa: C901 - simplify
         if nominal is not None and nominal[1] == "absolute":
             get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
     elif isinstance(basis, dict):
-        # A blank test_mode is BatBase's "normal".
-        cycle_mode = batbase_cycle_mode(clean_text(row.get("test_mode")) or "n", clean_text(row.get("cell_type")))
-        if cycle_mode:
-            get_kwargs["cycle_mode"] = cycle_mode
-        mass = _positive(basis.get("mass"))
-        area = _positive(basis.get("area"))
-        if mass is not None:
-            get_kwargs["mass"] = f"{mass} {clean_text(basis.get('mass_unit')) or 'mg'}"
-        if area is not None:
-            get_kwargs["area"] = f"{area} {_pint_unit(clean_text(basis.get('area_unit')) or 'cm2')}"
-        if nominal is None and _positive(basis.get("nominal_gravimetric")):
-            nominal = (f"{_positive(basis['nominal_gravimetric'])} mAh/g", "gravimetric")
-        if nominal is None and _positive(basis.get("nominal_areal")):
-            nominal = (f"{_positive(basis['nominal_areal'])} mAh/cm**2", "areal")
-        known = {"absolute": True, "gravimetric": mass is not None, "areal": area is not None}
-        if nominal is not None and known[nominal[1]]:
-            get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
+        get_kwargs.update(_lab_cell_kwargs(row, basis, nominal))
     label = clean_text(row.get("label"))
     if label:
         meta["cell_name"] = label
-    external_id: str | None = None
-    extra = row.get("cellpy_meta")
-    if isinstance(extra, dict):
-        for key, value in extra.items():
-            if value is None or value == "":
-                continue
-            if key == "id":
-                external_id = str(value)
-                continue
-            if key in _CELLPY_META_ALIASES:
-                meta[_CELLPY_META_ALIASES[key]] = value
-                continue
-            (get_kwargs if key in GET_META_KEYS else meta)[key] = value
+    external_id = _apply_cellpy_meta(row.get("cellpy_meta"), get_kwargs, meta)
     return CellMetadata(get_kwargs=get_kwargs, meta=meta, external_id=external_id)
+
+
+def _lab_cell_kwargs(row: dict[str, Any], basis: dict[str, Any], nominal: tuple[str, str] | None) -> dict[str, Any]:
+    """``cellpy.get`` keywords for an in-house cell: cycle mode, mass, area, nominal capacity."""
+    get_kwargs: dict[str, Any] = {}
+    # A blank test_mode is BatBase's "normal".
+    cycle_mode = batbase_cycle_mode(clean_text(row.get("test_mode")) or "n", clean_text(row.get("cell_type")))
+    if cycle_mode:
+        get_kwargs["cycle_mode"] = cycle_mode
+    mass = _positive(basis.get("mass"))
+    area = _positive(basis.get("area"))
+    if mass is not None:
+        get_kwargs["mass"] = f"{mass} {clean_text(basis.get('mass_unit')) or 'mg'}"
+    if area is not None:
+        get_kwargs["area"] = f"{area} {_pint_unit(clean_text(basis.get('area_unit')) or 'cm2')}"
+    if nominal is None and _positive(basis.get("nominal_gravimetric")):
+        nominal = (f"{_positive(basis['nominal_gravimetric'])} mAh/g", "gravimetric")
+    if nominal is None and _positive(basis.get("nominal_areal")):
+        nominal = (f"{_positive(basis['nominal_areal'])} mAh/cm**2", "areal")
+    known = {"absolute": True, "gravimetric": mass is not None, "areal": area is not None}
+    if nominal is not None and known[nominal[1]]:
+        get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
+    return get_kwargs
+
+
+def _apply_cellpy_meta(extra: Any, get_kwargs: dict[str, Any], meta: dict[str, Any]) -> str | None:
+    """Let BatBase's ``cellpy_meta`` win key by key; return its ``id`` (the external id)."""
+    external_id: str | None = None
+    if not isinstance(extra, dict):
+        return external_id
+    for key, value in extra.items():
+        if value is None or value == "":
+            continue
+        if key == "id":
+            external_id = str(value)
+            continue
+        if key in _CELLPY_META_ALIASES:
+            meta[_CELLPY_META_ALIASES[key]] = value
+            continue
+        (get_kwargs if key in GET_META_KEYS else meta)[key] = value
+    return external_id

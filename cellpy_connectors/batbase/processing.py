@@ -57,13 +57,14 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cellpy_connectors.batbase.formats import BULK_ENDPOINT, DEFAULT_SOURCE, raw_files, readings_payload
 from cellpy_connectors.batbase.metadata import cell_metadata
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.cellmeta import apply_cell_meta
 from cellpy_connectors.processing.files import (
+    CellpyWriteInfo,
     call_stamp,
     default_append,
     default_build,
@@ -73,16 +74,25 @@ from cellpy_connectors.processing.files import (
     default_stamp,
     ensure_inside,
     file_stamp,
-    producer,
     streaming_chunks,
     write_cellpy,
 )
-from cellpy_connectors.processing.ingest import CellpyTargetSpec, ingest_raws, scratch_dir, stream_ingest, streamed_mode
+from cellpy_connectors.processing.ingest import (
+    CellpyTargetSpec,
+    IngestInfo,
+    ingest_raws,
+    scratch_dir,
+    stream_ingest,
+    streamed_mode,
+)
 from cellpy_connectors.processing.memory import MIB, MemoryPolicy, run_in_child
 from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
-from cellpy_connectors.processing.readings import bound_extract
+from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 from cellpy_connectors.processing.slices import compact_ids_for_uris, default_open_built_slices
-from cellpy_connectors.processing.soc import add_soc_columns, default_add_soc_cell, default_add_soc_file
+from cellpy_connectors.processing.soc import SocReport, add_soc_columns, default_add_soc_cell, default_add_soc_file
+
+if TYPE_CHECKING:  # pragma: no cover
+    from cellpy_connectors.batbase.reading_names import ReadingNames
 
 
 @dataclass
@@ -96,13 +106,13 @@ class ProcessResult:
     answer: dict[str, Any] | None = None
     error: str | None = None
     raw_inputs: list[dict[str, Any]] = field(default_factory=list)
-    cellpy: dict[str, Any] | None = None
+    cellpy: CellpyWriteInfo | None = None
     companion_results: list[ProcessResult] = field(default_factory=list)
     largest_raw_mib: float | None = None
     total_raw_mib: float | None = None
     estimated_peak_rss_mib: float | None = None
-    ingest: dict[str, Any] | None = None
-    soc: dict[str, Any] | None = None
+    ingest: IngestInfo | None = None
+    soc: SocReport | None = None
 
     @property
     def ok(self) -> bool:
@@ -118,12 +128,12 @@ class ProcessResult:
             "answer": self.answer,
             "error": self.error,
             "raw_inputs": self.raw_inputs,
-            "cellpy": self.cellpy,
+            "cellpy": self.cellpy.as_dict() if self.cellpy is not None else None,
             "largest_raw_mib": self.largest_raw_mib,
             "total_raw_mib": self.total_raw_mib,
             "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
-            "ingest": self.ingest,
-            "soc": self.soc,
+            "ingest": self.ingest.as_dict() if self.ingest is not None else None,
+            "soc": self.soc.as_dict() if self.soc is not None else None,
         }
 
 
@@ -162,8 +172,8 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
     add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None] = default_add_soc_file,
     memory: MemoryPolicy | None = None,
     run_isolated: Callable[..., Any] = run_in_child,
-    reading_names: dict[int, list[dict[str, Any]]] | list[str] | None = None,
-    reading_options: Any | None = None,
+    reading_names: ReadingNames | None = None,
+    reading_options: ReadingOptions | None = None,
 ) -> ProcessResult:
     """Load one BatBase test with cellpy and post its readings.
 
@@ -199,15 +209,14 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
     ``largest_raw_mib``, ``total_raw_mib``, ``estimated_peak_rss_mib`` and
     ``ingest``.
 
-    ``reading_names`` is BatBase's ``{test_id: [rules]}`` map, or a list of
-    rated names such as ``["capacity_3c4", "capacity_c4"]``. ``reading_options``
+    ``reading_names`` (`ReadingNames`) is BatBase's ``{test_id: [rules]}`` map,
+    or a list of rated names such as ``capacity_3c4, capacity_c4``. ``reading_options``
     (default `ReadingOptions.from_env`) passes ``cycle_policy`` /
     ``rate_tolerance`` / ``balance_tolerance`` into ``checkup_readings``.
     A custom ``extract`` callable wins over both.
     """
     from cellpy_connectors.batbase.reading_names import rules_for_test
     from cellpy_connectors.errors import ConnectorAuthError
-    from cellpy_connectors.processing.readings import ReadingOptions
 
     result = ProcessResult(test_id=test_id)
     if path_map is None:
@@ -275,14 +284,14 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
         else:
             forced = False
         get_kwargs = {**metadata.get_kwargs, **memory.loader_kwargs(loader)}
-        result.ingest = {
-            "path": "get" if mode is None else "stream",
-            "mode": mode,
-            "forced_stream": forced,
-            "isolated": isolated,
-            "chunk_rows": chunk_rows,
-            "passthrough_columns": get_kwargs.get("passthrough_columns"),
-        }
+        result.ingest = IngestInfo(
+            path="get" if mode is None else "stream",
+            mode=mode,
+            forced_stream=forced,
+            isolated=isolated,
+            chunk_rows=chunk_rows,
+            passthrough_columns=get_kwargs.get("passthrough_columns"),
+        )
         if mode is None:
             cell = load(load_paths, loader, **get_kwargs)
             apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id)
@@ -399,24 +408,9 @@ def process_test(  # noqa: C901 - split into pipeline steps in #44
 
 
 def _record_target(result: ProcessResult, spec: CellpyTargetSpec, destination: Path) -> None:
-    result.cellpy = {
-        "target": spec.target,
-        "path": str(destination),
-        "written": False,
-        "size": None,
-        "mtime": None,
-        "producer": None,
-        "file_format": None,
-    }
+    result.cellpy = CellpyWriteInfo(target=spec.target, path=str(destination))
 
 
 def _record_written(result: ProcessResult, destination: Path) -> None:
-    size, mtime = file_stamp(destination)
     assert result.cellpy is not None, "_record_target runs first"
-    result.cellpy.update(
-        written=True,
-        size=size,
-        mtime=mtime,
-        producer=producer(),
-        file_format="v9",
-    )
+    result.cellpy = result.cellpy.stamped(destination)

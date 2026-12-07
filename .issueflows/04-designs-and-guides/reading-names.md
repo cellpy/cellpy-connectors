@@ -12,6 +12,7 @@ BatBase stage 9 + rate-based check-ups (store `rpt-rate-readings-scope.md`).
 | Cycle/step rules | explicit `cycle=` then rename to `name` (cycle wins over rate when both appear in a rule set) |
 | Knobs | `cycle_policy`, `rate_tolerance`, `balance_tolerance` via CLI and `CELLPY_CONNECTORS_*` env; unset = cellpy defaults |
 | Default | no `--reading-names` / no knobs → unchanged last-complete-cycle posts |
+| Types (#43) | A rule is a `ReadingRule` (`processing/readings.py`, connector-neutral); `ReadingRule.from_mapping` holds every check and error message (pinned in `tests/test_reading_rules.py`). The CLI value is a `ReadingNames` (`batbase/reading_names.py`): `by_test` rules or a shared `names` list, read with `rules_for(test_id)` |
 | Dry extract | `process --dry-run` (still GETs experiment) and `batbase extract --file` (no post, no token) |
 | cellpy pin | `dev` group git rev at #1249 merge; clear error if installed cellpy lacks `rates=` |
 

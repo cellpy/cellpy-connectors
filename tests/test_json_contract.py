@@ -131,7 +131,7 @@ def _soc(env: dict[str, str], *, supported: bool = True, add: Callable[..., Any]
             mp.setenv(name, value)
         mp.setattr(f"{SOC_MODULE}.reanchor_supported", lambda: supported)
         get_kwargs = kwargs.pop("get_kwargs", NOMINAL)
-        return [add_soc_columns("cell", get_kwargs, add or (lambda target, kw: None), **kwargs)]
+        return [add_soc_columns("cell", get_kwargs, add or (lambda target, kw: None), **kwargs).as_dict()]
 
     return scenario
 

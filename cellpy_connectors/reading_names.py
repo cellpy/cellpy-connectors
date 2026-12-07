@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from cellpy_connectors.batbase.reading_names import (
     RULE_KEYS,
+    ReadingNames,
     load_reading_names_arg,
     parse_reading_name_list,
     parse_reading_names_json,
@@ -19,6 +20,7 @@ from cellpy_connectors.processing.readings import (
     RATE_TOLERANCE_ENV_VAR,
     ReadingNamesError,
     ReadingOptions,
+    ReadingRule,
     checkup_supports,
     expand_cycles,
     extract_checkup_readings,
@@ -30,8 +32,10 @@ __all__ = [
     "CYCLE_POLICY_ENV_VAR",
     "RATE_TOLERANCE_ENV_VAR",
     "RULE_KEYS",
+    "ReadingNames",
     "ReadingNamesError",
     "ReadingOptions",
+    "ReadingRule",
     "checkup_supports",
     "expand_cycles",
     "extract_checkup_readings",

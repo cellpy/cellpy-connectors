@@ -177,7 +177,7 @@ def test_big_single_file_is_streamed_in_process(tmp_path):
     assert calls["load"] == 0
     assert built["text"] == f"{os.getpid()} continuation 1"
     assert target.exists()
-    assert result.ingest == _ingest("stream", "continuation", True, False)
+    assert result.ingest.as_dict() == _ingest("stream", "continuation", True, False)
 
 
 def test_multi_file_stream_is_not_reported_as_forced(tmp_path):
@@ -185,7 +185,7 @@ def test_multi_file_stream_is_not_reported_as_forced(tmp_path):
     result, *_ = _process(tmp_path, raws, MemoryPolicy(stream_min_mib=0))
     assert result.ok, result.error
     assert (result.largest_raw_mib, result.total_raw_mib) == (2.0, 3.0)
-    assert result.ingest == _ingest("stream", "continuation", False, False)
+    assert result.ingest.as_dict() == _ingest("stream", "continuation", False, False)
 
 
 def test_isolated_build_runs_in_child_process(tmp_path):
@@ -196,7 +196,7 @@ def test_isolated_build_runs_in_child_process(tmp_path):
     pid, mode, count = built["text"].split()
     assert int(pid) != os.getpid()
     assert (mode, count) == ("continuation", "1")
-    assert result.ingest == _ingest("stream", "continuation", True, True)
+    assert result.ingest.as_dict() == _ingest("stream", "continuation", True, True)
 
 
 def _recording_build(seen):
@@ -216,7 +216,7 @@ def test_big_pec_file_is_streamed_in_chunks(tmp_path):
     assert calls["load"] == 0
     assert seen == {"chunk_rows": 1000}
     assert built["text"] == f"{os.getpid()} continuation 1"
-    assert result.ingest == _ingest("stream", "continuation", True, False, chunk_rows=1000)
+    assert result.ingest.as_dict() == _ingest("stream", "continuation", True, False, chunk_rows=1000)
     assert result.estimated_peak_rss_mib == round(500 + 4 + 0.12 * 2, 1)
 
 
@@ -229,7 +229,7 @@ def test_cellpy_without_chunk_rows_reads_the_file_whole(tmp_path, monkeypatch):
     assert result.ok, result.error
     assert seen == {}
     assert calls["load"] == 1
-    assert result.ingest["chunk_rows"] is None
+    assert result.ingest.chunk_rows is None
 
 
 def test_small_pec_file_below_chunk_threshold_is_read_whole(tmp_path):
@@ -239,7 +239,7 @@ def test_small_pec_file_below_chunk_threshold_is_read_whole(tmp_path):
     result, *_ = _process(tmp_path, raws, memory, build=_recording_build(seen))
     assert result.ok, result.error
     assert seen == {}
-    assert result.ingest["chunk_rows"] is None
+    assert result.ingest.chunk_rows is None
 
 
 def test_other_loaders_never_get_chunk_rows_or_passthrough(tmp_path):
@@ -249,7 +249,7 @@ def test_other_loaders_never_get_chunk_rows_or_passthrough(tmp_path):
     result, *_ = _process(tmp_path, [raw], memory, loader="arbin_res", build=_recording_build(seen))
     assert result.ok, result.error
     assert seen == {}
-    assert result.ingest == _ingest("stream", "continuation", True, False)
+    assert result.ingest.as_dict() == _ingest("stream", "continuation", True, False)
 
 
 def test_passthrough_columns_go_to_in_memory_load(tmp_path):
@@ -257,7 +257,7 @@ def test_passthrough_columns_go_to_in_memory_load(tmp_path):
     result, calls, _, _ = _process(tmp_path, [raw], MemoryPolicy(passthrough_columns=()))
     assert result.ok, result.error
     assert calls["load_kwargs"] == {"passthrough_columns": []}
-    assert result.ingest == _ingest("get", None, False, False, passthrough=[])
+    assert result.ingest.as_dict() == _ingest("get", None, False, False, passthrough=[])
 
 
 def test_chunked_cell_level_append_gets_chunk_rows_and_passthrough(tmp_path):
@@ -278,7 +278,7 @@ def test_chunked_cell_level_append_gets_chunk_rows_and_passthrough(tmp_path):
     result, *_ = _process(tmp_path, [raw], memory, cellpy_target=spec, append=append)
     assert result.ok, result.error
     assert seen == {"chunk_rows": 1000, "passthrough_columns": ["temp_degc"]}
-    assert result.ingest == _ingest("stream", "campaign", False, False, chunk_rows=1000, passthrough=["temp_degc"])
+    assert result.ingest.as_dict() == _ingest("stream", "campaign", False, False, chunk_rows=1000, passthrough=["temp_degc"])
 
 
 def test_killed_child_fails_only_that_test(tmp_path):

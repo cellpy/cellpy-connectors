@@ -16,7 +16,8 @@ import json
 import os
 import shutil
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -83,11 +84,24 @@ def soc_nominal(get_kwargs: dict[str, Any]) -> dict[str, Any] | None:
     return {"nom_cap": nominal, "nom_cap_specifics": specifics}
 
 
-def soc_reanchor(env: dict[str, str] | None = None) -> dict[str, Any] | None:
+@dataclass(frozen=True)
+class ReanchorSettings:
+    """How the state of charge is re-anchored (`soc_reanchor`).
+
+    ``mode`` is one of `SOC_REANCHOR_MODES`; ``rpt`` the recipe name or
+    document (``rpt`` mode only); ``options`` extra ``add_soc`` keywords
+    (keys from `SOC_REANCHOR_OPTIONS`).
+    """
+
+    mode: str
+    rpt: str | dict[str, Any] | None = None
+    options: Mapping[str, Any] = field(default_factory=dict)
+
+
+def soc_reanchor(env: dict[str, str] | None = None) -> ReanchorSettings | None:
     """The re-anchor settings from the environment, or ``None`` when off.
 
-    ``{"mode": ..., "rpt": <recipe name or document, rpt only>, "options": {...}}``.
-    Nothing here imports cellpy; `reanchor_kwargs` turns it into ``add_soc``
+    Nothing here imports cellpy; `reanchor_kwargs` turns them into ``add_soc``
     keywords. A value that cannot be read raises ``ValueError``.
     """
     source = os.environ if env is None else env
@@ -96,11 +110,11 @@ def soc_reanchor(env: dict[str, str] | None = None) -> dict[str, Any] | None:
         return None
     if mode not in SOC_REANCHOR_MODES:
         raise ValueError(f"{SOC_REANCHOR_ENV_VAR}={mode!r}: expected one of {', '.join(SOC_REANCHOR_MODES)} or off")
-    settings: dict[str, Any] = {"mode": mode}
+    rpt: str | dict[str, Any] | None = None
     if mode == "rpt":
         text = (source.get(SOC_RPT_ENV_VAR) or "").strip()
         if not text:
-            settings["rpt"] = DEFAULT_SOC_RPT
+            rpt = DEFAULT_SOC_RPT
         elif text.startswith("{"):
             try:
                 document = json.loads(text)
@@ -108,9 +122,10 @@ def soc_reanchor(env: dict[str, str] | None = None) -> dict[str, Any] | None:
                 raise ValueError(f"{SOC_RPT_ENV_VAR} is not valid JSON: {exc}") from exc
             if not isinstance(document, dict):
                 raise ValueError(f"{SOC_RPT_ENV_VAR} must be a JSON object (an RPT recipe document)")
-            settings["rpt"] = document
+            rpt = document
         else:
-            settings["rpt"] = text
+            rpt = text
+    options: dict[str, Any] = {}
     text = (source.get(SOC_REANCHOR_OPTIONS_ENV_VAR) or "").strip()
     if text:
         try:
@@ -124,20 +139,19 @@ def soc_reanchor(env: dict[str, str] | None = None) -> dict[str, Any] | None:
             raise ValueError(
                 f"{SOC_REANCHOR_OPTIONS_ENV_VAR}: unknown key(s) {unknown}; allowed: {sorted(SOC_REANCHOR_OPTIONS)}"
             )
-        settings["options"] = options
-    return settings
+    return ReanchorSettings(mode=mode, rpt=rpt, options=options)
 
 
-def reanchor_label(settings: dict[str, Any]) -> dict[str, Any]:
+def reanchor_label(settings: ReanchorSettings) -> dict[str, Any]:
     """JSON-safe description of `soc_reanchor` settings for the result."""
-    label: dict[str, Any] = {"mode": settings["mode"]}
-    rpt = settings.get("rpt")
+    label: dict[str, Any] = {"mode": settings.mode}
+    rpt = settings.rpt
     if isinstance(rpt, dict):
         label["rpt"] = rpt.get("name")
     elif rpt is not None:
         label["rpt"] = rpt
-    if settings.get("options"):
-        label["options"] = dict(settings["options"])
+    if settings.options:
+        label["options"] = dict(settings.options)
     return label
 
 
@@ -153,18 +167,18 @@ def reanchor_supported() -> bool:
         return False
 
 
-def reanchor_kwargs(settings: dict[str, Any]) -> dict[str, Any]:
+def reanchor_kwargs(settings: ReanchorSettings) -> dict[str, Any]:
     """``add_soc`` keywords for `soc_reanchor` settings (imports cellpy for a recipe document)."""
-    mode = settings["mode"]
+    mode = settings.mode
     if mode != "rpt":
         reanchor: Any = mode
-    elif isinstance(settings["rpt"], dict):
+    elif isinstance(settings.rpt, dict):
         from cellpy.utils.rpt import ReferencePerformanceTest
 
-        reanchor = ReferencePerformanceTest.from_dict(settings["rpt"])
+        reanchor = ReferencePerformanceTest.from_dict(settings.rpt)
     else:
-        reanchor = f"rpt:{settings['rpt']}"
-    return {"reanchor": reanchor, **settings.get("options", {})}
+        reanchor = f"rpt:{settings.rpt}"
+    return {"reanchor": reanchor, **settings.options}
 
 
 REANCHOR_OFFSET_COLUMN = "ah_balance_reanchor_offset"
@@ -233,13 +247,59 @@ def default_add_soc_file(path: Path, nominal: dict[str, Any]) -> dict[str, Any] 
     return count
 
 
+@dataclass(frozen=True)
+class ReanchorNote:
+    """What happened to re-anchoring in one `add_soc_columns` call.
+
+    ``mode`` is the settings' mode, ``"off"``, or ``"invalid"`` (unreadable
+    settings). ``reason`` says why it was not used; ``anchors`` is the count
+    cellpy reports when it was.
+    """
+
+    mode: str
+    settings: ReanchorSettings | None = None
+    used: bool = False
+    reason: str | None = None
+    anchors: int | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = reanchor_label(self.settings) if self.settings is not None else {"mode": self.mode}
+        out["used"] = self.used
+        if self.reason is not None:
+            out["reason"] = self.reason
+        if self.anchors is not None:
+            out["anchors"] = self.anchors
+        return out
+
+
+@dataclass(frozen=True)
+class SocReport:
+    """The result's ``soc``: whether state-of-charge columns were added, and how."""
+
+    added: bool
+    reason: str | None = None
+    nominal: str | None = None
+    carry_across_tests: bool = False
+    reanchor: ReanchorNote | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        if not self.added:
+            return {"added": False, "reason": self.reason}
+        return {
+            "added": True,
+            "nominal": self.nominal,
+            "carry_across_tests": self.carry_across_tests,
+            "reanchor": self.reanchor.as_dict() if self.reanchor is not None else None,
+        }
+
+
 def add_soc_columns(
     target: Any,
     get_kwargs: dict[str, Any],
     add: Callable[[Any, dict[str, Any]], dict[str, Any] | None],
     *,
     carry_across_tests: bool = False,
-) -> dict[str, Any]:
+) -> SocReport:
     """Run ``add(target, kwargs)`` and say what happened; never raises.
 
     ``target`` is a loaded cell or a built ``.cellpy`` path. With
@@ -253,54 +313,53 @@ def add_soc_columns(
     when cellpy fails with them, the columns are added without re-anchoring.
     ``add`` may return ``{"anchors": n}``.
 
-    The answer is the result's ``soc``: ``{"added": True, "nominal": ...,
-    "carry_across_tests": ..., "reanchor": {"mode": ..., "used": ...}}`` or
-    ``{"added": False, "reason": ...}``. ``reanchor`` carries ``reason`` when
-    it was not used, ``anchors`` when cellpy reports them.
+    The answer is the result's ``soc`` (`SocReport`): added with the nominal
+    capacity and a `ReanchorNote`, or not added with a reason.
     """
     if not soc_enabled():
-        return {"added": False, "reason": f"{SOC_ENV_VAR}=off"}
+        return SocReport(added=False, reason=f"{SOC_ENV_VAR}=off")
     nominal = soc_nominal(get_kwargs)
     if nominal is None:
-        return {"added": False, "reason": "no nominal capacity"}
+        return SocReport(added=False, reason="no nominal capacity")
     if carry_across_tests:
         nominal = {**nominal, "carry_across_tests": True}
 
-    note: dict[str, Any]
+    reason: str | None = None
     extra: dict[str, Any] = {}
+    settings: ReanchorSettings | None
     try:
         settings = soc_reanchor()
     except ValueError as exc:
         settings = None
-        note = {"mode": "invalid", "used": False, "reason": str(exc)}
+        mode, reason = "invalid", str(exc)
     else:
-        note = {"mode": "off", "used": False} if settings is None else {**reanchor_label(settings), "used": False}
+        mode = "off" if settings is None else settings.mode
     if settings is not None:
         if not reanchor_supported():
-            note["reason"] = "this cellpy has no add_soc(reanchor=)"
+            reason = "this cellpy has no add_soc(reanchor=)"
         else:
             try:
                 extra = reanchor_kwargs(settings)
             except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-                note["reason"] = f"{type(exc).__name__}: {exc}"
+                reason = f"{type(exc).__name__}: {exc}"
 
     info = None
+    used = False
     if extra:
         try:
             info = add(target, {**nominal, **extra})
-            note["used"] = True
+            used = True
         except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-            note["reason"] = f"{type(exc).__name__}: {exc}"
-    if not note["used"]:
+            reason = f"{type(exc).__name__}: {exc}"
+    if not used:
         try:
             info = add(target, nominal)
         except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-            return {"added": False, "reason": f"{type(exc).__name__}: {exc}"}
-    if note["used"] and isinstance(info, dict) and "anchors" in info:
-        note["anchors"] = info["anchors"]
-    return {
-        "added": True,
-        "nominal": nominal["nom_cap"],
-        "carry_across_tests": carry_across_tests,
-        "reanchor": note,
-    }
+            return SocReport(added=False, reason=f"{type(exc).__name__}: {exc}")
+    anchors = info["anchors"] if used and isinstance(info, dict) and "anchors" in info else None
+    return SocReport(
+        added=True,
+        nominal=nominal["nom_cap"],
+        carry_across_tests=carry_across_tests,
+        reanchor=ReanchorNote(mode=mode, settings=settings, used=used, reason=reason, anchors=anchors),
+    )

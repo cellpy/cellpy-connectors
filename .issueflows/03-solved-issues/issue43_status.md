@@ -1,8 +1,8 @@
 # Status — Issue #43: Typed models instead of dict payloads
 
-- [ ] Done
+- [x] Done
 
-Plan accepted with its three recommendations: models in their owning modules; public function names kept with new types; `readings` / `answer` / `raw_inputs` stay dicts. Implementation complete; waiting for `/iflow-close`.
+Plan accepted with its three recommendations: models in their owning modules; public function names kept with new types; `readings` / `answer` / `raw_inputs` stay dicts. Implemented and closed via `/iflow-close` (PR to `main`, `Closes #43`).
 
 ## What's done
 
@@ -49,4 +49,4 @@ Plan accepted with its three recommendations: models in their owning modules; pu
 
 ## Remaining work
 
-- `/iflow-close`: changelog trailers, PR, merge.
+- None for #43. Next in the connector order: #44 → #46 (#47 independent). Follow-up to file: split `batbase/mcp/tools.py` `register()` (686 lines, size-test exception).

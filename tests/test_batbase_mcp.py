@@ -165,6 +165,46 @@ def test_list_page_honors_page_size_without_skipping_rows():
     assert meta_last["next"] is False
 
 
+def test_list_page_past_end_returns_empty_not_error():
+    """BatBase 404s invalid pages; MCP should return [] / next=false."""
+    pytest.importorskip("mcp")
+    from cellpy_connectors.batbase_mcp import tools as tools_mod
+    from cellpy_connectors.errors import ConnectorError
+
+    rows = [{"id": i} for i in range(1, 11)]
+
+    class _Client:
+        def get(self, endpoint: str, **params: Any):
+            page = int(params.get("page", 1))
+            if page > 1:
+                raise ConnectorError("Invalid page.", status_code=404)
+            return {
+                "count": len(rows),
+                "next": None,
+                "results": rows,
+            }
+
+    items, meta = tools_mod._list_page(_Client(), "cell", page=3, page_size=5)
+    assert items == []
+    assert meta["next"] is False
+
+    # Mid-fetch: page_size needs a second API page that 404s — keep what we have.
+    class _Partial:
+        def get(self, endpoint: str, **params: Any):
+            page = int(params.get("page", 1))
+            if page == 1:
+                return {
+                    "count": 10,
+                    "next": "http://example.test/api/cell/?page=2",
+                    "results": rows,
+                }
+            raise ConnectorError("Invalid page.", status_code=404)
+
+    wide, meta_wide = tools_mod._list_page(_Partial(), "cell", page=1, page_size=20)
+    assert [c["id"] for c in wide] == list(range(1, 11))
+    assert meta_wide["next"] is False
+
+
 def test_project_ref_keeps_null_and_reads_assigned():
     pytest.importorskip("mcp")
     from cellpy_connectors.batbase_mcp import tools as tools_mod

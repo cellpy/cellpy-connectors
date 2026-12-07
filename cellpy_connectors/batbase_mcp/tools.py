@@ -109,7 +109,14 @@ def _list_page(
     more_after = False
 
     while len(collected) < size:
-        rows, meta = _page(client.get(endpoint, page=api_page, **filters))
+        try:
+            rows, meta = _page(client.get(endpoint, page=api_page, **filters))
+        except ConnectorError as exc:
+            # DRF PageNumberPagination 404s on pages past the end ("Invalid page").
+            if exc.status_code == 404 and (collected or page > 1 or api_page > 1):
+                more_after = False
+                break
+            raise
         if total_count is None and meta.get("count") is not None:
             try:
                 total_count = int(meta["count"])

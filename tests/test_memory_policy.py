@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import pytest
 from typer.testing import CliRunner
 
 from cellpy_connectors import cli
-from cellpy_connectors.batbase_results import (
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource
+from cellpy_connectors.processing import pipeline
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from cellpy_connectors.processing.ingest import CellpyTargetSpec
+from cellpy_connectors.processing.memory import (
     DEFAULT_CHUNK_MIN_MIB,
     DEFAULT_CHUNK_ROWS,
     DEFAULT_RSS_FACTOR,
     DEFAULT_STREAM_MIN_MIB,
-    CellpyTargetSpec,
     MemoryPolicy,
 )
-from cellpy_connectors.processing import pipeline
+from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
 from cellpy_connectors.processing.settings import memory_policy
-from tests._process import process_test
 
 
 class Client:
@@ -52,7 +55,7 @@ def _raw(tmp_path, name="a.csv", size=3):
     return path
 
 
-def _process(tmp_path, raws, memory, loader="pec_csv", **kwargs):
+def _process(tmp_path, raws, memory, loader="pec_csv", *, target=None, **backend_parts):
     calls = {"load": 0}
 
     def load(paths, loader, **kw):
@@ -66,22 +69,23 @@ def _process(tmp_path, raws, memory, loader="pec_csv", **kwargs):
         built["text"] = path.read_text()
         return "cell"
 
-    target = tmp_path / "out.cellpy"
+    out = tmp_path / "out.cellpy"
+    parts = {
+        "load": load,
+        "save": lambda cell, path: path.write_text("in-memory"),
+        "build": build_writes_pid,
+        "open_built": open_built,
+        "stamp": lambda p, m, **kw: None,
+    }
     result = process_test(
-        Client([str(p) for p in raws], loader),
+        BatBaseProcessingSource(Client([str(p) for p in raws], loader)),
+        DefaultCellpyBackend(**(parts | backend_parts)),
         7,
-        path_map=[],
-        cellpy_target=kwargs.pop("cellpy_target", str(target)),
-        load=load,
+        target=target or CellpyTargetSpec(target=str(out)),
         extract=lambda cell: [],
-        save=lambda cell, path: path.write_text("in-memory"),
-        build=kwargs.pop("build", build_writes_pid),
-        open_built=open_built,
-        stamp=lambda p, m, **kw: None,
-        memory=memory,
-        **kwargs,
+        settings=replace(ProcessSettings.from_env(), memory=memory),
     )
-    return result, calls, built, target
+    return result, calls, built, out
 
 
 def test_policy_from_env_defaults_off_and_errors():
@@ -276,7 +280,7 @@ def test_chunked_cell_level_append_gets_chunk_rows_and_passthrough(tmp_path):
     spec = CellpyTargetSpec(
         target=str(tmp_path / "cell.cellpy"), mode="append", existing=str(existing), delta_uris=(str(raw),)
     )
-    result, *_ = _process(tmp_path, [raw], memory, cellpy_target=spec, append=append)
+    result, *_ = _process(tmp_path, [raw], memory, append=append, target=spec)
     assert result.ok, result.error
     assert seen == {"chunk_rows": 1000, "passthrough_columns": ["temp_degc"]}
     assert result.ingest.as_dict() == _ingest("stream", "campaign", False, False, chunk_rows=1000, passthrough=["temp_degc"])

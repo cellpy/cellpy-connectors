@@ -4,26 +4,31 @@ from __future__ import annotations
 
 import json
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from cellpy_connectors import cli
-from cellpy_connectors.processing.settings import reading_options_from_env
-from cellpy_connectors.reading_names import (
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource, reading_extract
+from cellpy_connectors.batbase.reading_names import (
     ReadingNames,
+    load_reading_names_arg,
+    parse_reading_name_list,
+    parse_reading_names_json,
+)
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
+from cellpy_connectors.processing.readings import (
     ReadingNamesError,
     ReadingOptions,
     ReadingRule,
     checkup_supports,
     extract_checkup_readings,
-    load_reading_names_arg,
-    parse_reading_name_list,
-    parse_reading_names_json,
     split_rated_name,
 )
-from tests._process import process_test
+from cellpy_connectors.processing.settings import reading_options_from_env
 
 _PEC_FIXTURE_CANDIDATES = [
     Path("/tmp/pec-fixtures/Test13311.csv"),
@@ -194,16 +199,14 @@ def test_process_dry_run_with_reading_names_posts_nothing(tmp_path):
     from cellpy.utils.readings import Reading
 
     result = process_test(
-        client,
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(load=lambda paths, loader, **kw: "cell"),
         7,
-        dry_run=True,
-        path_map=[("smb://share", str(tmp_path))],
-        load=lambda paths, loader, **kw: "cell",
         extract=lambda cell: [
             Reading("capacity_c4", 64.3, "Ah", 3, "rate"),
             Reading("ocv", 3.6, "V", 5, "rest"),
         ],
-        reading_names=ReadingNames(names=("capacity_c4",)),
+        settings=ProcessSettings.from_env(path_map=[("smb://share", str(tmp_path))], dry_run=True),
     )
     assert result.ok
     assert client.posted == []
@@ -261,23 +264,27 @@ def test_process_dry_run_test13311_reading_names_json(tmp_path):
         }
     )
     # Force stream threshold high so a ~35 MiB file stays in-memory for this test.
-    from cellpy_connectors.batbase_results import MemoryPolicy
+    from cellpy_connectors.processing.memory import MemoryPolicy
 
-    result = process_test(
-        client,
-        13311,
-        dry_run=True,
-        path_map=[("smb://raw", str(TEST13311.parent))],
-        reading_names=ReadingNames(
-            by_test={
-                13311: (
-                    ReadingRule(reading="capacity", rate="3c4", name="capacity_3c4"),
-                    ReadingRule(reading="capacity", rate="c4", name="capacity_c4"),
-                    ReadingRule(reading="capacity", rate="c20", name="capacity_c20"),
-                )
-            }
-        ),
+    reading_names = ReadingNames(
+        by_test={
+            13311: (
+                ReadingRule(reading="capacity", rate="3c4", name="capacity_3c4"),
+                ReadingRule(reading="capacity", rate="c4", name="capacity_c4"),
+                ReadingRule(reading="capacity", rate="c20", name="capacity_c20"),
+            )
+        }
+    )
+    settings = replace(
+        ProcessSettings.from_env(path_map=[("smb://raw", str(TEST13311.parent))], dry_run=True),
         memory=MemoryPolicy(stream_min_mib=None, chunk_rows=None, chunk_min_mib=None),
+    )
+    result = process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(),
+        13311,
+        extract=reading_extract(reading_names, 13311, settings.reading),
+        settings=settings,
     )
     assert result.ok, result.error
     assert client.posted == []

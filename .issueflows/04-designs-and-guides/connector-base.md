@@ -35,7 +35,7 @@ consumer and must not reimplement them.
 | Typing (#63) | mypy `disallow_untyped_defs` for the whole package; ruff `ANN001/201/202/401` on `cellpy_connectors/` (tests exempt). cellpy objects are typed through structural protocols in `processing/cellpy_types.py` (`FrameLike`, `CellLike`, `SupportsSave`, `SupportsAddSoc`, `ReadingLike`), so cellpy stays a lazy import. API JSON is `client.JsonValue` (a documented alias of `Any`); any other `Any` in a signature carries `noqa: ANN401` with its reason. `pandas-stubs` not used: the code never imports pandas |
 | Payload types | frozen dataclasses (not pydantic) for structured results and inputs, each with `as_dict()` when it is printed; JSON contracts pinned as text, not as dicts (#43) |
 | Private names | a name used by another module is public in the module that owns it; no `from … import _name` inside the package (#45) |
-| Old paths | `batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`, `batbase_mcp` re-export the public names (and `batbase_results._meta`, used by the BatBase repo's `cellpy_reference_check.py`) |
+| Old paths | `batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`, `batbase_mcp` re-export the public names (and `batbase_results._meta`, used by the BatBase repo's `cellpy_reference_check.py`). Deprecated in 0.3 (#64): importing one warns (`_deprecated.warn_moved`), and they are removed in 0.4.0. Only `tests/test_old_import_paths.py` imports them; `tests/test_layers.py` checks that no package module does |
 
 Headless machines skip `configure` and set environment variables. A missing
 keyring backend is "not stored", not a crash, when resolving. Storing still

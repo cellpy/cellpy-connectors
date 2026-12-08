@@ -25,8 +25,8 @@ from typing import Any
 import pytest
 
 from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
-from cellpy_connectors.batbase_results import parse_cycles, parse_series
 from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
+from cellpy_connectors.processing.read_options import parse_cycles, parse_series
 from tests.test_batbase_read import Cell, FileId, Frame, _summary
 
 EXPECTED = Path(__file__).parent / "data" / "read_contract.txt"

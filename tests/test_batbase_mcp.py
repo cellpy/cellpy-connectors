@@ -9,7 +9,7 @@ import pytest
 
 from cellpy_connectors.batbase import BatBaseClient
 from cellpy_connectors.batbase.mcp import session as session_mod
-from cellpy_connectors.batbase_mcp.session import (
+from cellpy_connectors.batbase.mcp.session import (
     PAGE_SIZE_MAX,
     McpAuthError,
     check_rate_limit,
@@ -84,7 +84,7 @@ def test_tools_registered_and_whoami_read_only():
     pytest.importorskip("mcp")
     import asyncio
 
-    from cellpy_connectors.batbase_mcp.server import build_server
+    from cellpy_connectors.batbase.mcp.server import build_server
 
     server = build_server()
     tools = asyncio.run(server.list_tools())
@@ -280,7 +280,7 @@ def test_package_sources_do_not_import_cellpy():
 
 
 def test_cli_help_exits_zero():
-    from cellpy_connectors.batbase_mcp.__main__ import main
+    from cellpy_connectors.batbase.mcp.__main__ import main
 
     with pytest.raises(SystemExit) as exc:
         main(["--help"])

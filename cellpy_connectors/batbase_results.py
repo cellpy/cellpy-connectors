@@ -1,11 +1,12 @@
 """Old import path; the code moved to `cellpy_connectors.processing` and `cellpy_connectors.batbase` (#45).
 
-Kept so existing imports keep working. New code imports from the new
-modules.
+Deprecated (#64): importing it warns, and it is removed in 0.4.0. New code
+imports from the new modules.
 """
 
 from __future__ import annotations
 
+from cellpy_connectors._deprecated import warn_moved
 from cellpy_connectors.batbase.formats import (
     BULK_ENDPOINT,
     DEFAULT_SOURCE,
@@ -73,6 +74,8 @@ from cellpy_connectors.processing.soc import (
     reanchor_supported,
     soc_nominal,
 )
+
+warn_moved("cellpy_connectors.batbase_results", "cellpy_connectors.processing.* or cellpy_connectors.batbase.*")
 
 __all__ = [
     "BULK_ENDPOINT",

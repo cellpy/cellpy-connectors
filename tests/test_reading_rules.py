@@ -10,7 +10,8 @@ import json
 
 import pytest
 
-from cellpy_connectors.reading_names import ReadingNamesError, parse_reading_names_json
+from cellpy_connectors.batbase.reading_names import parse_reading_names_json
+from cellpy_connectors.processing.readings import ReadingNamesError
 
 pytest.importorskip("cellpy.utils.rate_token")
 

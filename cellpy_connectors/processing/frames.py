@@ -12,39 +12,52 @@ JsonScalar = str | int | float | bool | None
 
 
 def is_missing(value: object) -> bool:
+    """True for ``None``, NaN, NaT and pandas ``NA``. A value that refuses comparison is not missing."""
     if value is None:
         return True
     try:
-        # NaN and pandas NaT are the only values unequal to themselves; no pandas import needed.
-        return value != value  # noqa: PLR0124
+        # NaN and NaT are the only values unequal to themselves; no pandas import needed.
+        unequal = value != value  # noqa: PLR0124
     except Exception:  # noqa: BLE001 - exotic objects may refuse comparison
         return False
+    try:
+        return bool(unequal)
+    except TypeError:  # pandas NA compares to NA, which has no truth value: it is missing
+        return True
 
 
 def json_scalar(value: Any) -> JsonScalar:  # noqa: ANN401 - any pandas / numpy / Python scalar
+    """``value`` as plain JSON: ``None`` for missing and non-finite numbers, ISO text for times.
+
+    numpy scalars are told apart by their ``dtype.kind`` (bool, signed or
+    unsigned int), so ``np.bool_`` stays a bool and ``np.uint8`` an int (#73).
+    """
     if is_missing(value):
         return None
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if isinstance(value, bool) or kind == "b":
+        return bool(value)
+    if isinstance(value, int) or kind in ("i", "u"):
         return int(value)
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
     if isinstance(value, str):
-        return value
-    isoformat = getattr(value, "isoformat", None)
-    if callable(isoformat):
-        text = isoformat()
-        return text[:-6] + "Z" if text.endswith("+00:00") else text
+        return str(value)
+    text = _iso_text(value)
+    if text is not None:
+        return text
     try:
         number = float(value)
     except (TypeError, ValueError):
         return str(value)
-    if not math.isfinite(number):
+    return number if math.isfinite(number) else None
+
+
+def _iso_text(value: object) -> str | None:
+    """ISO 8601 text of a date, time or timestamp (UTC as ``Z``); ``None`` for anything else."""
+    isoformat = getattr(value, "isoformat", None)
+    if not callable(isoformat):
         return None
-    if type(value).__name__.startswith("int"):
-        return int(number)
-    return number
+    text = str(isoformat())
+    return text[:-6] + "Z" if text.endswith("+00:00") else text
 
 
 def has_column(frame: FrameLike | None, name: str) -> bool:

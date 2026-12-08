@@ -41,6 +41,8 @@ class FrameLike(Protocol):
 
     def __getitem__(self, key: Any, /) -> Any: ...  # noqa: ANN401 - column name or mask -> pandas object
 
+    def reindex(self, *, columns: list[str]) -> FrameLike: ...
+
 
 class CellDataLike(Protocol):
     """A cell's ``data``: the summary and steps tables."""
@@ -69,6 +71,63 @@ class SupportsAddSoc(Protocol):
     def data(self) -> CellDataLike: ...
 
     def add_soc(self, **kwargs: Any) -> object: ...
+
+
+class HasExternalLinks(Protocol):
+    """Where cellpy keeps a cell's links to outside records (``Data.external_links``)."""
+
+    external_links: dict[str, object] | None
+
+
+# -- the parts of pyarrow the per-test slices read (#94); pyarrow is imported lazily ------------
+
+
+class ParquetStatisticsLike(Protocol):
+    @property
+    def has_min_max(self) -> bool: ...
+
+    @property
+    def min(self) -> int: ...
+
+    @property
+    def max(self) -> int: ...
+
+
+class ParquetColumnChunkLike(Protocol):
+    @property
+    def statistics(self) -> ParquetStatisticsLike | None: ...
+
+
+class ParquetRowGroupLike(Protocol):
+    @property
+    def num_rows(self) -> int: ...
+
+    def column(self, i: int, /) -> ParquetColumnChunkLike: ...
+
+
+class ParquetMetadataLike(Protocol):
+    @property
+    def num_row_groups(self) -> int: ...
+
+    def row_group(self, i: int, /) -> ParquetRowGroupLike: ...
+
+
+class ArrowTableLike(Protocol):
+    @property
+    def num_rows(self) -> int: ...
+
+    def slice(self, offset: int = ..., /) -> ArrowTableLike: ...
+
+    def to_pandas(self) -> FrameLike: ...
+
+
+class ParquetFileLike(Protocol):
+    """``pyarrow.parquet.ParquetFile``, as far as the slices use it."""
+
+    @property
+    def metadata(self) -> ParquetMetadataLike: ...
+
+    def read_row_group(self, i: int, /, columns: list[str] | None = ...) -> ArrowTableLike: ...
 
 
 class ReadingLike(Protocol):

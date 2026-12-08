@@ -31,14 +31,6 @@ from cellpy_connectors.processing.reading_rules import (
 Checkup = Callable[..., list[ReadingLike]]
 
 
-def _default_extract(cell: object) -> list[ReadingLike]:
-    """Default extract: ``checkup_readings`` with no reading-name rules."""
-    try:
-        return extract_checkup_readings(cell)
-    except ReadingNamesError as exc:
-        raise ProcessingError(str(exc)) from exc
-
-
 def bound_extract(
     *,
     rules: Sequence[ReadingRule] | None,

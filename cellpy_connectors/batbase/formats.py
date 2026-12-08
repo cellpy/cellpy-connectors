@@ -3,7 +3,8 @@
 - test-experiment rows: `raw_files`, `primary_cellpy_uri`;
 - ``--cellpy-targets`` (``manifest`` / ``delta`` / ``readings_tests``):
   `parse_cellpy_targets`, `read_targets_text`;
-- ``--files``: `FilesTarget`, `load_files_map`;
+- ``--files``: `FilesTarget`, `load_files_map`, and its row JSON (`FilesRowsLayout`,
+  `files_row_json`);
 - ``api/test-observation/bulk/``: `readings_payload`, `BULK_ENDPOINT`.
 """
 
@@ -16,7 +17,21 @@ from pathlib import Path
 from typing import Any
 
 from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.frames import column_values, cycle_numbers, cycle_source, has_column
 from cellpy_connectors.processing.ingest import CellpyTargetSpec
+from cellpy_connectors.processing.read import (
+    ReadRequest,
+    ReadResult,
+    Table,
+    aligned,
+    cycle_first,
+    raw_values,
+    retention_reference,
+    retention_values,
+    step_columns,
+    vocabulary_values,
+)
+from cellpy_connectors.processing.read_options import DEFAULT_SERIES, SERIES_SOURCES
 
 DEFAULT_SOURCE = "cellpy-checkup"
 
@@ -239,3 +254,87 @@ def load_files_map(spec: str) -> tuple[FilesTarget, ...]:
             uris = tuple(u.strip() for u in raw_uris)
         items.append(FilesTarget(test_id=test_id, path=Path(raw_path), raw_uris=uris))
     return tuple(items)
+
+
+# -- ``read --files``: the row layout BatBase's worker parses ---------------------------------------
+
+
+class FilesRowsLayout:
+    """``read --files`` tables (a `TableLayout`).
+
+    ``request.columns is None`` selects the summary vocabulary, or every step
+    column. Names in ``SERIES_SOURCES`` are translated; any other name is read
+    from the frame as is. ``cycle`` is first when it is in the selection, and
+    ``capacity_retention`` is derived from the reference cycle.
+    """
+
+    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table:
+        columns, data, ref_cycle, warnings = _files_table(cell, frame, request.what, request.columns, request.retention_ref)
+        cycles = data.get("cycle") or cycle_numbers(frame, request.what)
+        return Table(columns, data, ref_cycle if request.what == "summary" else None, cycles, warnings)
+
+
+def _files_table(
+    cell: Any, frame: Any, what: str, names: tuple[str, ...] | None, retention_ref: int | None
+) -> tuple[list, dict, int | None, list[str]]:
+    if names is None:
+        names = DEFAULT_SERIES if what == "summary" else step_columns(frame)
+    names = cycle_first(names)
+    width = len(frame)
+    cycles = aligned(cycle_numbers(frame, what), width)
+    if has_column(frame, "discharge_capacity_absolute"):
+        absolute = aligned(column_values(frame, "discharge_capacity_absolute"), width)
+    else:
+        absolute = [None] * width
+    ref_cycle, ref_capacity, ref_warning = retention_reference(cycles, absolute, retention_ref)
+    columns: list[dict[str, str | None]] = []
+    data: dict[str, list] = {}
+    warnings: list[str] = []
+    if "capacity_retention" in names and ref_warning:
+        warnings.append(ref_warning)
+    for name in names:
+        if name == "capacity_retention":
+            columns.append({"name": name, "unit": "%", "source": "derived"})
+            continue
+        if name in SERIES_SOURCES:
+            unit, values, notes = vocabulary_values(cell, frame, name, cycles, width)
+            source = cycle_source(frame, what) if name == "cycle" else SERIES_SOURCES[name]
+        else:
+            unit, values, notes = raw_values(frame, name, width)
+            source = name
+        warnings.extend(notes)
+        columns.append({"name": name, "unit": unit, "source": source})
+        data[name] = values
+    if any(column["name"] == "capacity_retention" for column in columns):
+        data["capacity_retention"] = retention_values(data.get("discharge_capacity", absolute), ref_capacity)
+    return columns, data, ref_cycle, list(dict.fromkeys(warnings))
+
+
+def files_row_json(result: ReadResult) -> dict[str, Any]:
+    """``read --files`` JSON for one file: string columns, a units map, and list rows."""
+    payload: dict[str, Any] = {
+        "test_id": result.test_id,
+        "ok": result.ok,
+        "error": result.error,
+    }
+    if not result.ok:
+        payload["mtime"] = result.mtime
+        return payload
+    if result.what == "meta":
+        payload["columns"] = []
+        payload["units"] = {}
+        payload["rows"] = []
+        payload["meta"] = result.meta
+        payload["mtime"] = result.mtime
+    else:
+        names = [column["name"] for column in (result.columns or [])]
+        table = result.data or {}
+        payload["columns"] = names
+        payload["units"] = {column["name"]: column["unit"] for column in (result.columns or [])}
+        payload["rows"] = [[table[name][index] for name in names] for index in range(result.rows or 0)]
+        payload["mtime"] = result.mtime
+        if result.truncated:
+            payload["truncated"] = True
+    if result.warnings:
+        payload["warnings"] = result.warnings
+    return payload

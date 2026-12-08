@@ -20,6 +20,7 @@ pytest.importorskip("cellpy.utils.readings")
 import pandas as pd  # noqa: E402
 from cellpy.utils.readings import checkup_readings  # noqa: E402
 
+from cellpy_connectors.batbase.formats import FilesRowsLayout  # noqa: E402
 from cellpy_connectors.batbase_results import (  # noqa: E402
     CellpyTargetSpec,
     MemoryPolicy,
@@ -27,7 +28,11 @@ from cellpy_connectors.batbase_results import (  # noqa: E402
     readings_payload,
 )
 from cellpy_connectors.processing.files import default_open_built  # noqa: E402
-from cellpy_connectors.processing.read import _default_load_cellpy  # noqa: E402
+from cellpy_connectors.processing.read import (  # noqa: E402
+    ReadInput,
+    ReadRequest,
+    _default_load_cellpy,
+)
 from cellpy_connectors.processing.soc import reanchor_supported  # noqa: E402
 from tests._process import process_test  # noqa: E402
 
@@ -176,18 +181,7 @@ def test_read_opens_a_built_cell_without_raw_rows(raws, tmp_path):
 
     assert len(opened.data.raw) == 0
     pd.testing.assert_frame_equal(opened.data.summary, full.data.summary)
-    result = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=1,
-        what="meta",
-        series=None,
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
-    )
+    result = read_cellpy(ReadInput(path, str(path), 1), ReadRequest(what="meta"), layout=FilesRowsLayout())
     assert result.ok, result.error
     assert sorted(result.meta["raw_file_names"]) == sorted(NAMES)
 

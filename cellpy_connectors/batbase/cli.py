@@ -388,7 +388,7 @@ def batbase_read(
     anonymous: bool = _ANON_OPTION,
 ) -> None:
     """Print summary, steps, or metadata from `.cellpy` files. Writes nothing."""
-    from cellpy_connectors.processing.read import ReadResult, read_cellpy
+    from cellpy_connectors.processing.read import ReadInput, ReadRequest, ReadResult, read_cellpy
     from cellpy_connectors.processing.read_options import parse_columns, parse_cycles, parse_max_rows, parse_series
 
     files = file or []
@@ -405,13 +405,17 @@ def batbase_read(
     if files_json:
         if series:
             raise typer.BadParameter("use --columns with --files")
-        failed = _read_files_map(files_json, what, columns, cycles, retention_ref, max_rows, path_map, emit)
+        failed = _read_files_map(files_json, what, columns, cycles, retention_ref, max_rows, path_map, as_json)
     else:
         try:
-            chosen_series = parse_series(series, what=what)
-            chosen_columns = parse_columns(columns)
-            chosen_cycles = parse_cycles(cycles)
-            row_cap = parse_max_rows(10000 if max_rows is None else max_rows)
+            request = ReadRequest(
+                what=what,
+                series=parse_series(series, what=what),
+                columns=parse_columns(columns),
+                cycles=parse_cycles(cycles),
+                retention_ref=retention_ref,
+                max_rows=parse_max_rows(10000 if max_rows is None else max_rows),
+            )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
         mapping = _path_map(path_map)
@@ -421,30 +425,20 @@ def batbase_read(
             if item.path is None:
                 result = ReadResult(ok=False, error=item.error, test_id=item.test_id, uri=item.uri, what=what)
             else:
-                result = read_cellpy(
-                    item.path,
-                    uri=item.uri or str(item.path),
-                    test_id=item.test_id,
-                    what=what,
-                    series=chosen_series,
-                    columns=chosen_columns,
-                    cycles=chosen_cycles,
-                    retention_ref=retention_ref,
-                    max_rows=row_cap,
-                )
+                result = read_cellpy(ReadInput(item.path, item.uri or str(item.path), item.test_id), request)
             failed += not result.ok
             emit(result)
     if failed:
         raise typer.Exit(code=1)
 
 
-def _emitter(as_json: bool) -> Callable[[Any], None]:
-    """How ``read`` prints one result: a JSON line, or a short line (errors on stderr)."""
+def _emitter(as_json: bool, to_json: Callable[[Any], dict[str, Any]] | None = None) -> Callable[[Any], None]:
+    """How ``read`` prints one result: a JSON line (``to_json``, default ``as_dict``), or a short line."""
     import json
 
     def emit(result) -> None:
         if as_json:
-            typer.echo(json.dumps(result.as_dict(), ensure_ascii=False))
+            typer.echo(json.dumps(to_json(result) if to_json else result.as_dict(), ensure_ascii=False))
         elif result.ok:
             typer.echo(f"{result.what}: {result.rows if result.rows is not None else 'meta'} {result.path}")
         else:
@@ -502,11 +496,11 @@ def _read_files_map(
     retention_ref: int | None,
     max_rows: int | None,
     path_map: str | None,
-    emit: Callable[[Any], None],
+    as_json: bool,
 ) -> int:
     """``read --files``: BatBase's worker shape (row-oriented JSON, no API call). Returns the failures."""
-    from cellpy_connectors.batbase.formats import load_files_map
-    from cellpy_connectors.processing.read import read_cellpy
+    from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json, load_files_map
+    from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
     from cellpy_connectors.processing.read_options import parse_cycles, parse_files_columns, parse_max_rows
 
     try:
@@ -520,22 +514,15 @@ def _read_files_map(
     # resolve URIs the same way checkup readings_tests does; basename matching
     # still works without a map.
     mapping = _path_map(path_map) if any(target.raw_uris for target in targets) else []
+    request = ReadRequest(
+        what=what, columns=chosen, cycles=chosen_cycles, retention_ref=retention_ref, max_rows=row_cap, path_map=mapping
+    )
+    emit = _emitter(as_json, to_json=files_row_json)
+    layout = FilesRowsLayout()
     failed = 0
     for target in targets:
-        result = read_cellpy(
-            target.path,
-            uri=str(target.path),
-            test_id=target.test_id,
-            what=what,
-            series=None,
-            columns=chosen,
-            cycles=chosen_cycles,
-            retention_ref=retention_ref,
-            max_rows=row_cap,
-            layout="rows",
-            raw_uris=target.raw_uris,
-            path_map=mapping,
-        )
+        item = ReadInput(target.path, str(target.path), target.test_id, target.raw_uris)
+        result = read_cellpy(item, request, layout=layout)
         failed += not result.ok
         emit(result)
     return failed

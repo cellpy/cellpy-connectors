@@ -97,20 +97,34 @@ def _lab_cell_kwargs(row: dict[str, Any], basis: dict[str, Any], nominal: tuple[
     cycle_mode = batbase_cycle_mode(clean_text(row.get("test_mode")) or "n", clean_text(row.get("cell_type")))
     if cycle_mode:
         get_kwargs["cycle_mode"] = cycle_mode
-    mass = _positive(basis.get("mass"))
-    area = _positive(basis.get("area"))
-    if mass is not None:
-        get_kwargs["mass"] = f"{mass} {clean_text(basis.get('mass_unit')) or 'mg'}"
-    if area is not None:
-        get_kwargs["area"] = f"{area} {_pint_unit(clean_text(basis.get('area_unit')) or 'cm2')}"
-    if nominal is None and _positive(basis.get("nominal_gravimetric")):
-        nominal = (f"{_positive(basis['nominal_gravimetric'])} mAh/g", "gravimetric")
-    if nominal is None and _positive(basis.get("nominal_areal")):
-        nominal = (f"{_positive(basis['nominal_areal'])} mAh/cm**2", "areal")
-    known = {"absolute": True, "gravimetric": mass is not None, "areal": area is not None}
+    for key, default_unit in (("mass", "mg"), ("area", "cm2")):
+        quantity = _quantity(basis, key, default_unit)
+        if quantity is not None:
+            get_kwargs[key] = quantity
+    nominal = nominal or _basis_nominal(basis)
+    known = {"absolute": True, "gravimetric": "mass" in get_kwargs, "areal": "area" in get_kwargs}
     if nominal is not None and known[nominal[1]]:
         get_kwargs["nominal_capacity"], get_kwargs["nom_cap_specifics"] = nominal
     return get_kwargs
+
+
+def _quantity(basis: dict[str, Any], key: str, default_unit: str) -> str | None:
+    """``"<value> <unit>"`` for a positive basis ``mass`` / ``area``, with its unit or ``default_unit``."""
+    value = _positive(basis.get(key))
+    if value is None:
+        return None
+    return f"{value} {_pint_unit(clean_text(basis.get(f'{key}_unit')) or default_unit)}"
+
+
+def _basis_nominal(basis: dict[str, Any]) -> tuple[str, str] | None:
+    """The basis' specific nominal capacity: gravimetric (mAh/g), else areal (mAh/cm²)."""
+    gravimetric = _positive(basis.get("nominal_gravimetric"))
+    if gravimetric:
+        return f"{gravimetric} mAh/g", "gravimetric"
+    areal = _positive(basis.get("nominal_areal"))
+    if areal:
+        return f"{areal} mAh/cm**2", "areal"
+    return None
 
 
 def _apply_cellpy_meta(extra: JsonValue, get_kwargs: dict[str, Any], meta: dict[str, Any]) -> str | None:

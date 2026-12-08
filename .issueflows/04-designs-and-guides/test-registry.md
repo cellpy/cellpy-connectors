@@ -129,3 +129,6 @@ only and skip in CI**, so CI needs no secret. To run them, extract the zip to
 `~/cellpy-pec-fixtures/LGV_JP3_SK05A30027/pec01/Test13311.csv`). Revisit with
 a read-only token as a repository secret if the rated-readings path changes
 often.
+| tests/test_metadata_mapping.py::test_stamp_identity_keys_only_go_to_the_compact_tests | yes | | processing.files.stamp_meta_document | #85 | a cell-level create must not overwrite siblings' identity |
+| tests/test_metadata_mapping.py::test_meta_numbers_come_from_the_cell_then_its_data | no | | processing.cellpy_meta.meta_json | #85 | read --what meta field lookup |
+| tests/test_metadata_mapping.py::test_lab_nominal_capacity | yes | | batbase.metadata._lab_cell_kwargs | #85 | which nominal capacity cellpy gets (CE / C-rate basis) |

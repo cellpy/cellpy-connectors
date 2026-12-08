@@ -53,6 +53,7 @@ def _broken_cli() -> typer.Typer:
 
 
 BROKEN_CLI_SPEC = ConnectorSpec(name="brokencli", fields=(), cli=_broken_cli)
+NOT_TYPER_SPEC = ConnectorSpec(name="nottyper", fields=(), cli=lambda: "not an app")
 
 
 def _entry_point(name: str, attr: str) -> EntryPoint:
@@ -139,3 +140,34 @@ def test_failing_cli_factory_does_not_break_the_cli(installed: list[EntryPoint])
     assert runner.invoke(app, ["ping"]).exit_code == 0
     assert runner.invoke(app, ["dummy", "hello"]).exit_code == 0
     assert "brokencli" in registry.names()  # still configurable, only the CLI is missing
+
+
+def test_a_cli_factory_that_returns_no_typer_app_is_skipped(installed: list[EntryPoint]) -> None:
+    installed.extend([_entry_point("nottyper", "NOT_TYPER_SPEC"), _entry_point("dummy", "DUMMY_SPEC")])
+    registry.reload()
+    with pytest.warns(RuntimeWarning, match="no CLI for connector 'nottyper': its factory returned str, not a typer.Typer"):
+        app = cli.build_app()
+    assert CliRunner().invoke(app, ["dummy", "hello"]).exit_code == 0
+
+
+def test_configure_reports_a_secret_that_cannot_be_stored(installed: list[EntryPoint], monkeypatch) -> None:
+    from cellpy_connectors.errors import ConnectorError
+
+    installed.append(_entry_point("dummy", "DUMMY_SPEC"))
+    registry.reload()
+
+    def locked(field, value):
+        raise ConnectorError("keyring is locked")
+
+    monkeypatch.setattr("cellpy_connectors.credentials.store_secret", locked)
+    result = CliRunner().invoke(cli.build_app(), ["configure", "dummy"], input="s3cret\n")
+    assert result.exit_code == 1
+    assert result.stderr == "keyring is locked\n"
+    assert "s3cret" not in result.output
+
+
+def test_configure_with_no_connectors_registered(installed: list[EntryPoint]) -> None:
+    registry.reload()
+    result = CliRunner().invoke(cli.build_app(), ["configure", "dummy"])
+    assert result.exit_code == 1
+    assert result.stderr == "Unknown connector 'dummy'. No connectors are registered.\n"

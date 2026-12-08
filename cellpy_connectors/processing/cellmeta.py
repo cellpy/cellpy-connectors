@@ -51,27 +51,34 @@ def apply_cell_meta(
     is present.
     """
     data = getattr(cell, "data", None)
+    if data is None:
+        return
     holders = [getattr(data, name, None) for name in ("meta_common", "meta_test_dependent")]
     for key, value in meta.items():
-        placed = False
-        for holder in holders:
-            if holder is not None and hasattr(holder, key):
-                setattr(holder, key, value)
-                placed = True
-                break
-        if placed or data is None:
-            continue
-        # uuid / source_uuid live in Data._provenance (no legacy meta home).
-        if key in {"uuid", "source_uuid"}:
-            provenance = getattr(data, "_provenance", None)
-            if isinstance(provenance, dict):
-                provenance[key] = value
-    if external_id is not None and external_source is not None and data is not None:
-        try:
-            from cellpy.readers.metadata_sources.contract import ExternalLink
+        _place(data, holders, key, value)
+    if external_id is not None and external_source is not None:
+        _link_cell(data, external_source, str(external_id))
 
-            links = dict(getattr(data, "external_links", None) or {})
-            links[external_source] = ExternalLink(source_name=external_source, external_id=str(external_id))
-            data.external_links = links
-        except Exception as exc:  # noqa: BLE001 - best-effort link; cellpy versions differ
-            logger.debug("%s: could not set external link on the cell: %s", external_source, exc)
+
+def _place(data: object, holders: list[Any], key: str, value: object) -> None:
+    """Set ``key`` on the first holder that has it; ``uuid`` / ``source_uuid`` otherwise go to ``_provenance``."""
+    for holder in holders:
+        if holder is not None and hasattr(holder, key):
+            setattr(holder, key, value)
+            return
+    # uuid / source_uuid live in Data._provenance (no legacy meta home).
+    provenance = getattr(data, "_provenance", None)
+    if key in {"uuid", "source_uuid"} and isinstance(provenance, dict):
+        provenance[key] = value
+
+
+def _link_cell(data: Any, source: str, external_id: str) -> None:  # noqa: ANN401 - cellpy's Data object
+    """``data.external_links[source]`` as cellpy's ``ExternalLink``; best effort, logged when it fails."""
+    try:
+        from cellpy.readers.metadata_sources.contract import ExternalLink
+
+        links = dict(getattr(data, "external_links", None) or {})
+        links[source] = ExternalLink(source_name=source, external_id=external_id)
+        data.external_links = links
+    except Exception as exc:  # noqa: BLE001 - best-effort link; cellpy versions differ
+        logger.debug("%s: could not set external link on the cell: %s", source, exc)

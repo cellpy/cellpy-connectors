@@ -173,32 +173,48 @@ def stamp_meta_document(
     with ``external_source`` writes ``external_links[external_source]``.
     """
     tests_doc = document.get("tests") or {}
-    all_tests = [test for test in tests_doc.values() if isinstance(test, dict)]
-    if compact_test_ids is None:
-        identity_tests = all_tests
-    else:
-        identity_tests = [
-            test
-            for key, test in tests_doc.items()
-            if isinstance(test, dict) and int(test.get("test_id", key)) in compact_test_ids
-        ]
+    shared, identity = _split_identity(meta)
+    _set_where_present([document.get("cell"), *_test_blocks(_identity_tests(tests_doc, None))], shared)
+    _set_where_present(_test_blocks(_identity_tests(tests_doc, compact_test_ids)), identity)
+    if external_id is not None and external_source is not None:
+        _set_external_link(document, external_source, str(external_id))
+
+
+def _identity_tests(tests_doc: dict[str, Any], compact_test_ids: set[int] | None) -> list[dict[str, Any]]:
+    """The test records whose ``test_id`` (else their key) is one of ``compact_test_ids``; all for ``None``."""
+    return [
+        test
+        for key, test in tests_doc.items()
+        if isinstance(test, dict) and (compact_test_ids is None or int(test.get("test_id", key)) in compact_test_ids)
+    ]
+
+
+def _split_identity(meta: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``meta`` as (shared keys, identity keys: `IDENTITY_META_KEYS`)."""
     shared = {key: value for key, value in meta.items() if key not in IDENTITY_META_KEYS}
     identity = {key: value for key, value in meta.items() if key in IDENTITY_META_KEYS}
+    return shared, identity
 
-    def _apply(blocks: list[Any], payload: dict[str, Any]) -> None:
-        for key, value in payload.items():
-            for block in blocks:
-                if isinstance(block, dict) and key in block:
-                    block[key] = value
 
-    _apply([document.get("cell")] + [test.get("cell") for test in all_tests] + all_tests, shared)
-    _apply([test.get("cell") for test in identity_tests] + identity_tests, identity)
-    if external_id is not None and external_source is not None:
-        links = document.setdefault("external_links", {})
-        if not isinstance(links, dict):
-            links = {}
-            document["external_links"] = links
-        links[external_source] = {"source_name": external_source, "external_id": str(external_id)}
+def _test_blocks(tests: list[dict[str, Any]]) -> list[Any]:
+    """Each test's ``cell`` block, then the test records themselves."""
+    return [test.get("cell") for test in tests] + list(tests)
+
+
+def _set_where_present(blocks: list[Any], payload: dict[str, Any]) -> None:
+    """Set each key of ``payload`` in every dict block that already has it."""
+    for key, value in payload.items():
+        for block in blocks:
+            if isinstance(block, dict) and key in block:
+                block[key] = value
+
+
+def _set_external_link(document: dict[str, Any], source: str, external_id: str) -> None:
+    """``external_links[source]``, replacing an ``external_links`` that is not a dict."""
+    links = document.get("external_links")
+    if not isinstance(links, dict):
+        links = document["external_links"] = {}
+    links[source] = {"source_name": source, "external_id": external_id}
 
 
 def default_stamp(

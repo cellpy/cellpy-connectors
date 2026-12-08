@@ -70,9 +70,10 @@ from cellpy_connectors.processing.ingest import (
 from cellpy_connectors.processing.memory import MIB, MemoryPolicy
 from cellpy_connectors.processing.paths import local_path
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
+from cellpy_connectors.processing.results import ProcessResult
 from cellpy_connectors.processing.settings import ProcessingSettings
 from cellpy_connectors.processing.slices import compact_ids_for_uris
-from cellpy_connectors.processing.soc import SocReport, SocSettings, add_soc_columns
+from cellpy_connectors.processing.soc import SocSettings, add_soc_columns
 
 # -- what a connector provides ----------------------------------------------
 
@@ -150,51 +151,6 @@ class ProcessSettings:
             reading=processing.reading,
             soc=processing.soc,
         )
-
-
-# -- the result ---------------------------------------------------------------
-
-
-@dataclass
-class ProcessResult:
-    """What happened to one test."""
-
-    test_id: int
-    files: list[str] = field(default_factory=list)
-    loader: str | None = None
-    readings: list[dict[str, Any]] = field(default_factory=list)
-    answer: Any = None
-    error: str | None = None
-    raw_inputs: list[dict[str, Any]] = field(default_factory=list)
-    cellpy: CellpyWriteInfo | None = None
-    companion_results: list[ProcessResult] = field(default_factory=list)
-    largest_raw_mib: float | None = None
-    total_raw_mib: float | None = None
-    estimated_peak_rss_mib: float | None = None
-    ingest: IngestInfo | None = None
-    soc: SocReport | None = None
-
-    @property
-    def ok(self) -> bool:
-        return self.error is None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "test_id": self.test_id,
-            "ok": self.ok,
-            "files": self.files,
-            "loader": self.loader,
-            "readings": self.readings,
-            "answer": self.answer,
-            "error": self.error,
-            "raw_inputs": self.raw_inputs,
-            "cellpy": self.cellpy.as_dict() if self.cellpy is not None else None,
-            "largest_raw_mib": self.largest_raw_mib,
-            "total_raw_mib": self.total_raw_mib,
-            "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
-            "ingest": self.ingest.as_dict() if self.ingest is not None else None,
-            "soc": self.soc.as_dict() if self.soc is not None else None,
-        }
 
 
 # -- the pipeline ---------------------------------------------------------------
@@ -288,32 +244,56 @@ def _describe(run: _Run) -> tuple[TestJob, str, list[Path], float, int | None]:
     result, spec, path_map = run.result, run.spec, run.settings.path_map
     job = run.source.describe_test(run.test_id)
     result.files, result.loader = list(job.uris), job.loader
-    # Cell-level create/rebuild may load sibling-test raws from ``manifest``;
-    # append may load sibling ``delta`` URIs (#23). Legacy / no-mode still
-    # needs the owner test's own raw files.
-    using_external_raws = spec is not None and (
-        (spec.mode in ("create", "rebuild") and bool(spec.manifest_uris))
-        or (spec.mode == "append" and bool(spec.delta_uris))
-    )
-    if not job.uris and not using_external_raws:
-        raise ProcessingError(f"Test {run.test_id} has no raw files{job.raw_files_hint}.")
+    external = _uses_external_raws(spec)
+    loader = _checked_loader(run.test_id, job, external)
+    owner_paths = _owner_paths(run.test_id, job, path_map, check=not external)
+    load_uris, load_paths = ingest_raws(owner_uris=list(job.uris), owner_paths=owner_paths, spec=spec, path_map=path_map)
+    result.raw_inputs = _stamps(load_uris, load_paths)
+    largest_mib, chunk_rows = _record_sizes(result, run.settings.memory, loader)
+    return job, loader, load_paths, largest_mib, chunk_rows
+
+
+def _uses_external_raws(spec: CellpyTargetSpec | None) -> bool:
+    """True when the raws come from the target spec, not the owner test.
+
+    Cell-level create / rebuild may load sibling-test raws from ``manifest``;
+    append may load sibling ``delta`` URIs (#23). Legacy / no-mode still needs
+    the owner test's own raw files.
+    """
+    if spec is None:
+        return False
+    if spec.mode in ("create", "rebuild"):
+        return bool(spec.manifest_uris)
+    return spec.mode == "append" and bool(spec.delta_uris)
+
+
+def _checked_loader(test_id: int, job: TestJob, external: bool) -> str:
+    """The job's loader, after checking it has raw files (unless they come from the spec) and a loader."""
+    if not job.uris and not external:
+        raise ProcessingError(f"Test {test_id} has no raw files{job.raw_files_hint}.")
     if not job.loader:
         raise ProcessingError(
-            f"Test {run.test_id}: its raw files have no {job.loader_field} (e.g. pec_csv, arbin_res, neware_nda)."
+            f"Test {test_id}: its raw files have no {job.loader_field} (e.g. pec_csv, arbin_res, neware_nda)."
         )
-    owner_paths = [local_path(uri, path_map) for uri in job.uris]
-    if job.uris and not using_external_raws:
-        missing = [str(p) for p in owner_paths if not p.exists()]
-        if missing:
-            raise ProcessingError(f"Test {run.test_id}: file(s) not found here: {', '.join(missing)}")
-    load_uris, load_paths = ingest_raws(owner_uris=list(job.uris), owner_paths=owner_paths, spec=spec, path_map=path_map)
-    result.raw_inputs = [
-        {"uri": uri, "size": size, "mtime": mtime}
-        for uri, path in zip(load_uris, load_paths, strict=True)
-        for size, mtime in [file_stamp(path)]
-    ]
-    largest_mib, chunk_rows = _record_sizes(result, run.settings.memory, job.loader)
-    return job, job.loader, load_paths, largest_mib, chunk_rows
+    return job.loader
+
+
+def _owner_paths(test_id: int, job: TestJob, path_map: list[tuple[str, str]], *, check: bool) -> list[Path]:
+    """The owner test's raw files as local paths; with ``check``, every one must exist."""
+    paths = [local_path(uri, path_map) for uri in job.uris]
+    missing = [str(p) for p in paths if not p.exists()] if check else []
+    if missing:
+        raise ProcessingError(f"Test {test_id}: file(s) not found here: {', '.join(missing)}")
+    return paths
+
+
+def _stamps(uris: list[str], paths: list[Path]) -> list[dict[str, Any]]:
+    """``raw_inputs``: each loaded file's uri, size and mtime."""
+    stamps = []
+    for uri, path in zip(uris, paths, strict=True):
+        size, mtime = file_stamp(path)
+        stamps.append({"uri": uri, "size": size, "mtime": mtime})
+    return stamps
 
 
 def _plan(run: _Run, job: TestJob, loader: str, paths: list[Path], largest_mib: float, chunk_rows: int | None) -> _Plan:

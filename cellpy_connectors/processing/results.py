@@ -1,0 +1,57 @@
+"""What happened to one test: the `ProcessResult` of `process_test` (#96).
+
+Its ``as_dict`` is the per-test JSON of ``process --json``
+(``tests/data/json_contract.txt``). Moved out of
+`cellpy_connectors.processing.pipeline`, which still exports it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from cellpy_connectors.processing.files import CellpyWriteInfo
+from cellpy_connectors.processing.ingest import IngestInfo
+from cellpy_connectors.processing.soc import SocReport
+
+
+@dataclass
+class ProcessResult:
+    """What happened to one test."""
+
+    test_id: int
+    files: list[str] = field(default_factory=list)
+    loader: str | None = None
+    readings: list[dict[str, Any]] = field(default_factory=list)
+    answer: Any = None
+    error: str | None = None
+    raw_inputs: list[dict[str, Any]] = field(default_factory=list)
+    cellpy: CellpyWriteInfo | None = None
+    companion_results: list[ProcessResult] = field(default_factory=list)
+    largest_raw_mib: float | None = None
+    total_raw_mib: float | None = None
+    estimated_peak_rss_mib: float | None = None
+    ingest: IngestInfo | None = None
+    soc: SocReport | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "test_id": self.test_id,
+            "ok": self.ok,
+            "files": self.files,
+            "loader": self.loader,
+            "readings": self.readings,
+            "answer": self.answer,
+            "error": self.error,
+            "raw_inputs": self.raw_inputs,
+            "cellpy": self.cellpy.as_dict() if self.cellpy is not None else None,
+            "largest_raw_mib": self.largest_raw_mib,
+            "total_raw_mib": self.total_raw_mib,
+            "estimated_peak_rss_mib": self.estimated_peak_rss_mib,
+            "ingest": self.ingest.as_dict() if self.ingest is not None else None,
+            "soc": self.soc.as_dict() if self.soc is not None else None,
+        }

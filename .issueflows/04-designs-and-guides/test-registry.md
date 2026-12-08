@@ -100,3 +100,6 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_frames.py::test_json_scalar_numpy_values | yes | | processing.frames.json_scalar | #73 | np.bool_ → bool, uint → int, float32/64 → float; importorskip numpy |
 | tests/test_frames.py::test_json_scalar_pandas_values | yes | | processing.frames.json_scalar | #73 | Timestamp tz, NaT, NA → null; importorskip pandas |
 | tests/test_frames.py::test_is_missing_pandas | no | | processing.frames.is_missing | #73 | pd.NA is missing (was TypeError) |
+| tests/test_files.py::test_other_members_keep_bytes_date_compression_and_order | yes | | processing.files.replace_zip_member | #72 | stamp and SoC rewrite keep every other .cellpy member byte for byte |
+| tests/test_files.py::test_a_failure_leaves_the_file_and_no_temporary | yes | | processing.files.replace_zip_member | #72 | atomic: original untouched, no .<stem>.<tag> file |
+| tests/test_files.py::test_a_missing_member_is_reported | no | | processing.files.replace_zip_member | #72 | ProcessingError (was silent) |

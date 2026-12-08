@@ -12,15 +12,13 @@ when the test has no nominal capacity or cellpy cannot add the columns.
 from __future__ import annotations
 
 import inspect
-import os
-import shutil
-import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from cellpy_connectors.processing.cellpy_types import CellLike, FrameLike, SupportsAddSoc
+from cellpy_connectors.processing.files import replace_zip_member
 
 SOC_ENV_VAR = "CELLPY_CONNECTORS_SOC"
 #: ``rpt`` (default), ``deep_discharge``, ``full_charge`` or ``off``: where cellpy resets the
@@ -186,7 +184,8 @@ def default_add_soc_file(path: Path, nominal: dict[str, Any]) -> dict[str, Any] 
     """Add the SOC columns to a streamed v9 ``.cellpy`` in place.
 
     The file is opened without raw rows. Only ``summary.parquet`` is rewritten;
-    the other members are copied byte for byte (see `default_stamp`).
+    the other members are copied byte for byte (`replace_zip_member`). A file
+    without ``summary.parquet`` raises, so SoC is reported as not added.
     """
     import cellpy
     from cellpy.readers.cellpy_file.format import V9_SUMMARY_PARQUET
@@ -196,19 +195,7 @@ def default_add_soc_file(path: Path, nominal: dict[str, Any]) -> dict[str, Any] 
     count = _reanchor_count(cell, nominal)
     summary = _summary_parquet_bytes(cell.data.summary)
     del cell
-    rewritten = path.with_name(f".{path.stem}.soc{path.suffix}")
-    try:
-        with zipfile.ZipFile(path) as source, zipfile.ZipFile(rewritten, "w") as target:
-            for info in source.infolist():
-                if info.filename == V9_SUMMARY_PARQUET:
-                    target.writestr(info, summary)
-                    continue
-                with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
-                    shutil.copyfileobj(src, dst, 1 << 20)
-        os.replace(rewritten, path)
-    except Exception:
-        rewritten.unlink(missing_ok=True)
-        raise
+    replace_zip_member(path, V9_SUMMARY_PARQUET, lambda _old: summary, tag="soc")
     return count
 
 

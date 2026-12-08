@@ -216,26 +216,52 @@ def default_stamp(
     ``cellpy_units`` with the configured defaults, because a v9 load does not
     restore them.
     """
-    stamped = path.with_name(f".{path.stem}.meta{path.suffix}")
+
+    def stamped(raw: bytes) -> str:
+        document = json.loads(raw)
+        stamp_meta_document(
+            document,
+            meta,
+            compact_test_ids=compact_test_ids,
+            external_id=external_id,
+            external_source=external_source,
+        )
+        return json.dumps(document, indent=2)
+
+    replace_zip_member(path, V9_META_JSON, stamped, tag="meta")
+
+
+def replace_zip_member(
+    path: Path,
+    member: str,
+    new_content: Callable[[bytes], bytes | str],
+    *,
+    tag: str,
+) -> None:
+    """Rewrite ``member`` of the zip at ``path`` from its current bytes, then replace ``path`` atomically.
+
+    ``new_content`` gets the member's bytes and returns its new content. Every
+    other member is copied byte for byte with its own ``ZipInfo`` (name, date,
+    compression), so a v9 ``.cellpy`` keeps everything else as it was. The
+    work goes to ``.<stem>.<tag><suffix>`` beside ``path``. Any failure,
+    including a missing ``member`` (`ProcessingError`), leaves ``path`` as it
+    was and no temporary file (#72).
+    """
+    temporary = path.with_name(f".{path.stem}.{tag}{path.suffix}")
     try:
-        with zipfile.ZipFile(path) as source, zipfile.ZipFile(stamped, "w") as target:
-            for info in source.infolist():
-                if info.filename == V9_META_JSON:
-                    document = json.loads(source.read(info))
-                    stamp_meta_document(
-                        document,
-                        meta,
-                        compact_test_ids=compact_test_ids,
-                        external_id=external_id,
-                        external_source=external_source,
-                    )
-                    target.writestr(info, json.dumps(document, indent=2))
-                    continue
-                with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
-                    shutil.copyfileobj(src, dst, 1 << 20)
-        os.replace(stamped, path)
+        with zipfile.ZipFile(path) as source:
+            if member not in source.namelist():
+                raise ProcessingError(f"{path.name} has no {member}; not a v9 .cellpy file?")
+            with zipfile.ZipFile(temporary, "w") as target:
+                for info in source.infolist():
+                    if info.filename == member:
+                        target.writestr(info, new_content(source.read(info)))
+                        continue
+                    with source.open(info) as src, target.open(info, "w", force_zip64=True) as dst:
+                        shutil.copyfileobj(src, dst, 1 << 20)
+        os.replace(temporary, path)  # after closing the source: Windows cannot replace an open file
     except Exception:
-        stamped.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
 
 

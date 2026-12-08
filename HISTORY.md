@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+**Breaking:** the old import paths deprecated in 0.3.0 are removed. CLI
+commands, options and JSON output are unchanged, apart from the fixes below.
+
+* **Removed old import paths** (deprecated in 0.3.0, #64). Import from:
+
+  | Removed | Use |
+  | --- | --- |
+  | `cellpy_connectors.batbase_results` | `cellpy_connectors.processing.*`, `batbase.processing`, `batbase.formats`, `batbase.metadata` |
+  | `cellpy_connectors.batbase_source` | `cellpy_connectors.batbase.source` |
+  | `cellpy_connectors.batbase_cli` | `cellpy_connectors.batbase.cli` |
+  | `cellpy_connectors.reading_names` | `processing.readings`, `processing.reading_rules`, `batbase.reading_names` |
+  | `cellpy_connectors.batbase_mcp` (and `-m`) | `cellpy_connectors.batbase.mcp`; run `batbase-mcp` or `python -m cellpy_connectors.batbase.mcp` |
+
+  The MCP audit logger is now `cellpy_connectors.batbase.mcp` (was
+  `cellpy_connectors.batbase_mcp`) (#75).
+* **Rates only for capacities**: a reading-name rule that rates something
+  other than `capacity` / `charge_capacity` (for example `ocv` at `c4`, or the
+  name `ocv_c4`) is refused with a clear message; it used to be accepted and
+  post nothing, since cellpy rates only capacities. Posted rated readings no
+  longer depend on the order cellpy returns them in (#79).
+* **`read` JSON fixes**: numpy bool columns give `true` / `false` (not `1.0` /
+  `0.0`), unsigned integer columns give integers, and pandas `NA` gives `null`
+  instead of an error (#73).
+* **Broken `.cellpy` files are reported**: a file without `meta.json` or
+  `summary.parquet` now fails the stamp with a clear error, or reports SoC as
+  `added: false`, instead of passing silently (#72).
+* **Internals**: reading-name rules live in `processing.reading_rules` (still
+  importable from `processing.readings`), and rule extraction and `read`
+  option parsing are simplified (#74); the BatBase CLI commands are split into
+  a plan and a runner per command (#71). Both with every path and message
+  tested; no behaviour change.
+
 ## [0.3.0] - 2026-12-08
 
 A structural release: the package is split into a connector-neutral

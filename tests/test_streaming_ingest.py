@@ -31,7 +31,7 @@ from cellpy_connectors.processing.pipeline import ProcessSettings, process_test 
 from cellpy_connectors.processing.read import (  # noqa: E402
     ReadInput,
     ReadRequest,
-    _default_load_cellpy,
+    default_load_cellpy,
     read_cellpy,
 )
 from cellpy_connectors.processing.soc import reanchor_supported  # noqa: E402
@@ -185,7 +185,7 @@ def test_read_opens_a_built_cell_without_raw_rows(raws, tmp_path):
     from cellpy.readers.streaming import build_cellpy_file
 
     path = build_cellpy_file(raws, tmp_path / "cell.cellpy", mode="campaign", instrument="pec_csv")
-    opened = _default_load_cellpy(path)
+    opened = default_load_cellpy(path)
     full = cellpy.get(str(path))
 
     assert len(opened.data.raw) == 0

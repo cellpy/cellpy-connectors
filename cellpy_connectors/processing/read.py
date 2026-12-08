@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 
-def _default_load_cellpy(path: Path) -> CellLike:
+def default_load_cellpy(path: Path) -> CellLike:
     """Open a ``.cellpy`` for ``read``. v9 (zip) files are opened without raw rows.
 
     ``read`` needs steps, summary and metadata only; a cell built from many raw
@@ -415,7 +415,7 @@ def read_cellpy(
     request: ReadRequest,
     *,
     layout: TableLayout | None = None,
-    load: Callable[[Path], Any] = _default_load_cellpy,
+    load: Callable[[Path], Any] = default_load_cellpy,
 ) -> ReadResult:
     """Read one ``.cellpy`` file. Does not write and does not call the network.
 

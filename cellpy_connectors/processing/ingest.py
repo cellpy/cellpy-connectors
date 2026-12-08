@@ -107,19 +107,22 @@ def plan_ingest(
     prior = list(manifest or [])
     if not prior:
         return "create", list(current)
+    if _prior_changed(prior, current):
+        return "rebuild", list(current)
+    new = _new_stamps(prior, current)
+    return ("append", new) if new else ("skip", [])
 
+
+def _prior_changed(prior: list[dict[str, Any]], current: list[dict[str, Any]]) -> bool:
+    """True when an ingested stamp is gone from ``current`` or its size / mtime changed."""
     by_uri = {str(s["uri"]): s for s in current}
-    for old in prior:
-        uri = str(old["uri"])
-        now = by_uri.get(uri)
-        if now is None or not stamps_match(old, now):
-            return "rebuild", list(current)
+    return any(str(old["uri"]) not in by_uri or not stamps_match(old, by_uri[str(old["uri"])]) for old in prior)
 
+
+def _new_stamps(prior: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The stamps of ``current`` never ingested before, in ``current`` order."""
     seen = {str(s["uri"]) for s in prior}
-    new = [s for s in current if str(s["uri"]) not in seen]
-    if not new:
-        return "skip", []
-    return "append", new
+    return [s for s in current if str(s["uri"]) not in seen]
 
 
 def streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path], *, force: bool = False) -> str | None:

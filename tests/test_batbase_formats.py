@@ -160,6 +160,22 @@ def test_files_map_errors(tmp_path: Path, payload: object, message: str) -> None
     assert str(caught.value) == message
 
 
+@pytest.mark.parametrize("key", ["²", "١٢", " 7", "7.0"])
+def test_test_id_keys_are_ascii_digits_in_both_maps(tmp_path: Path, key: str) -> None:
+    """#84: ``--files`` uses the same key rule as ``--cellpy-targets`` (``"²"`` used to reach ``int()``)."""
+    with pytest.raises(ValueError) as caught:
+        _files(tmp_path, {key: "a.cellpy"})
+    assert str(caught.value) == f"--files key {key!r} is not an integer test id"
+    assert _target_error({key: "a.cellpy"}) == f"target key {key!r} is not an integer"
+
+
+def test_worker_input_names_are_still_exported_by_formats() -> None:
+    from cellpy_connectors.batbase import formats, worker_input
+
+    for name in ("parse_cellpy_targets", "read_targets_text", "FilesTarget", "load_files_map"):
+        assert getattr(formats, name) is getattr(worker_input, name)
+
+
 def test_files_map_unreadable(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"^--files is unreadable: "):
         load_files_map(str(tmp_path / "missing.json"))

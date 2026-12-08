@@ -148,7 +148,8 @@ def read_files_map(
     as_json: bool,
 ) -> int:
     """``read --files``: BatBase's worker shape (row-oriented JSON, no API call). Returns the failures."""
-    from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json, load_files_map
+    from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
+    from cellpy_connectors.batbase.worker_input import load_files_map
     from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
     from cellpy_connectors.processing.read_options import parse_cycles, parse_files_columns, parse_max_rows
 

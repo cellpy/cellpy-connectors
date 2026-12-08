@@ -277,39 +277,52 @@ def add_soc_columns(
     if carry_across_tests:
         nominal = {**nominal, "carry_across_tests": True}
 
-    reason: str | None = None
-    extra: dict[str, Any] = {}
-    settings = soc.reanchor
-    if soc.reanchor_error is not None:
-        mode, reason = "invalid", soc.reanchor_error
-    else:
-        mode = "off" if settings is None else settings.mode
-    if settings is not None:
-        if not reanchor_supported():
-            reason = "this cellpy has no add_soc(reanchor=)"
-        else:
-            try:
-                extra = reanchor_kwargs(settings)
-            except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-                reason = f"{type(exc).__name__}: {exc}"
-
-    info = None
-    used = False
-    if extra:
-        try:
-            info = add(target, {**nominal, **extra})
-            used = True
-        except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-            reason = f"{type(exc).__name__}: {exc}"
-    if not used:
-        try:
-            info = add(target, nominal)
-        except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
-            return SocReport(added=False, reason=f"{type(exc).__name__}: {exc}")
+    mode, reason, extra = _reanchor_plan(soc)
+    try:
+        info, used, add_reason = _add_soc(target, add, nominal, extra)
+    except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
+        return SocReport(added=False, reason=_failure(exc))
     anchors = info["anchors"] if used and isinstance(info, dict) and "anchors" in info else None
     return SocReport(
         added=True,
         nominal=nominal["nom_cap"],
         carry_across_tests=carry_across_tests,
-        reanchor=ReanchorNote(mode=mode, settings=settings, used=used, reason=reason, anchors=anchors),
+        reanchor=ReanchorNote(mode=mode, settings=soc.reanchor, used=used, reason=add_reason or reason, anchors=anchors),
     )
+
+
+def _failure(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _reanchor_plan(soc: SocSettings) -> tuple[str, str | None, dict[str, Any]]:
+    """The re-anchor mode to report, why it is not used (if so), and the extra ``add_soc`` keywords."""
+    settings = soc.reanchor
+    if soc.reanchor_error is not None:
+        mode, reason = "invalid", soc.reanchor_error
+    else:
+        mode, reason = ("off" if settings is None else settings.mode), None
+    if settings is None:
+        return mode, reason, {}
+    if not reanchor_supported():
+        return mode, "this cellpy has no add_soc(reanchor=)", {}
+    try:
+        return mode, reason, reanchor_kwargs(settings)
+    except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
+        return mode, _failure(exc), {}
+
+
+def _add_soc(
+    target: object, add: Callable[[Any, dict[str, Any]], dict[str, Any] | None], nominal: dict[str, Any], extra: dict[str, Any]
+) -> tuple[dict[str, Any] | None, bool, str | None]:
+    """Add SoC with re-anchoring when there are ``extra`` keywords, else (or when that fails) plain.
+
+    Returns cellpy's info, whether re-anchoring was used, and why it was not
+    (a failed re-anchored call). A failing plain call raises.
+    """
+    if extra:
+        try:
+            return add(target, {**nominal, **extra}), True, None
+        except Exception as exc:  # noqa: BLE001 - SoC is skipped, never failed
+            return add(target, nominal), False, _failure(exc)
+    return add(target, nominal), False, None

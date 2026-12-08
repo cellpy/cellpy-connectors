@@ -132,3 +132,6 @@ often.
 | tests/test_metadata_mapping.py::test_stamp_identity_keys_only_go_to_the_compact_tests | yes | | processing.files.stamp_meta_document | #85 | a cell-level create must not overwrite siblings' identity |
 | tests/test_metadata_mapping.py::test_meta_numbers_come_from_the_cell_then_its_data | no | | processing.cellpy_meta.meta_json | #85 | read --what meta field lookup |
 | tests/test_metadata_mapping.py::test_lab_nominal_capacity | yes | | batbase.metadata._lab_cell_kwargs | #85 | which nominal capacity cellpy gets (CE / C-rate basis) |
+| tests/test_batbase_source_mapping.py::test_tag_name_without_a_project_resolves_ids_and_dedupes_rows | yes | | BatBaseMetadataSource._rows_for_tag | #86 | exact BatBase API calls per tag strategy |
+| tests/test_batbase_source_mapping.py::test_cell_name_falls_back_to_test_name_or_device_name | no | | BatBaseMetadataSource._rows_for_cell_name | #86 | label first, fallback only without a label hit |
+| tests/test_batbase_source_mapping.py::test_each_file_entry | yes | | journal_row_files | #86 | FileRef keywords cellpy receives |

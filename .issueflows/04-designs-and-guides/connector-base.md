@@ -64,8 +64,9 @@ fails with a message that names the env var.
 - Keep all reading-name code in `batbase/` — not chosen: turning rules into
   `checkup_readings` keywords is cellpy-side work. Only the BatBase JSON
   format and the per-test lookup are BatBase's; `extract_checkup_readings`
-  lives in `processing/readings.py` and its rule dicts are processing's input
-  (typed in #43).
+  lives in `processing/readings.py` and its rules are processing's input
+  (typed in #43; `ReadingRule` and its checks in `processing/reading_rules.py`
+  since #74).
 - Re-export every old name, private ones included — not chosen: the old
   paths keep the public API plus the one private name used outside this repo.
 - BatBase's `--files` row layout used to live in `processing/read.py`

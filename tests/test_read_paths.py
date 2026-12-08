@@ -127,3 +127,11 @@ def test_areal_without_an_area_and_a_missing_column(tmp_path: Path) -> None:
     )
     assert raw_values(Frame({"a": [1]}), "b", 1) == (None, [None], ["column b is missing in this file"])
     assert math.isclose(vocabulary_values(Cell(), _summary(), "coulombic_efficiency", [1, 2, 3, 5], 4)[1][0], 90.0)
+
+
+def test_layout_names_are_still_exported_by_read() -> None:
+    from cellpy_connectors.processing import read_layout
+
+    for name in ("ColumnsLayout", "Table", "TableLayout", "aligned", "cycle_first", "raw_values", "retention_reference",
+                 "retention_values", "series_unit", "step_columns", "vocabulary_values"):
+        assert getattr(read_module, name) is getattr(read_layout, name)

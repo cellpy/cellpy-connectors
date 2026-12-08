@@ -83,5 +83,5 @@ Record the decision in `test-registry.md` (and add the CI step if chosen).
 
 1. **Run the Test13311 tests in CI?**
    - **(a) Not now (recommended):** record in `test-registry.md` that they run locally only (`/tmp/pec-fixtures/Test13311.csv`), and how to get the fixture. CI needs no secret.
-   - **(b) Yes:** a CI step downloads `LGV_JP3_SK05A30027/pec01/Test13311.csv.zip` (about 4 MB compressed) from `cellpy/cellpy-pec-fixtures` with a read-only token, stored by you as a repository secret (for example `PEC_FIXTURES_TOKEN`). The step is skipped when the secret is missing (forks), and the test helper also looks for the zip in the CI path.
+   - **(b) Yes:** a CI step downloads `LGV_JP3_SK05A30027/pec01/Test13311.csv.zip` (3.3 MB compressed) from `cellpy/cellpy-pec-fixtures` with a read-only token, stored by you as a repository secret (for example `PEC_FIXTURES_TOKEN`). The step is skipped when the secret is missing (forks), and the test helper also looks for the zip in the CI path.
 2. **Helper module name `tests/batbase_fakes.py` (recommended), with the helpers moved under their current names** so the move is a pure move. Renaming `_row` / `_file` / `_process` to public names could be a later cleanup.

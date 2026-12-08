@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Protocol
 
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.cellpy_meta import meta_json
+from cellpy_connectors.processing.cellpy_types import CellLike, FrameLike
 from cellpy_connectors.processing.files import file_stamp
 from cellpy_connectors.processing.frames import (
     cell_unit,
@@ -50,7 +51,7 @@ __all__ = [
 ]
 
 
-def _default_load_cellpy(path: Path):
+def _default_load_cellpy(path: Path) -> CellLike:
     """Open a ``.cellpy`` for ``read``. v9 (zip) files are opened without raw rows.
 
     ``read`` needs steps, summary and metadata only; a cell built from many raw
@@ -64,7 +65,7 @@ def _default_load_cellpy(path: Path):
     return cellpy.get(str(path))
 
 
-def _frame(cell, what: str):
+def _frame(cell: object, what: str) -> FrameLike:
     data = getattr(cell, "data", None)
     if data is None:
         raise ProcessingError(f"loaded cell has no {what} table")
@@ -75,14 +76,14 @@ def _frame(cell, what: str):
 
 
 def _slice_frame_for_uris(
-    cell,
-    frame,
+    cell: object,
+    frame: FrameLike | None,
     what: str,
     *,
     test_id: int,
     raw_uris: tuple[str, ...],
     path_map: list[tuple[str, str]],
-):
+) -> FrameLike:
     """Filter summary/steps to the compact ids that match ``raw_uris`` (one test of a cell-level file).
 
     Requires a ``test_id`` column on the frame. Cycle-number fallbacks are not
@@ -213,7 +214,7 @@ class Table(NamedTuple):
 class TableLayout(Protocol):
     """Which columns a ``summary`` / ``steps`` table gets, and their values."""
 
-    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table: ...
+    def table(self, cell: object, frame: FrameLike, request: ReadRequest) -> Table: ...
 
 
 # -- the column layout (``read --file`` / test ids) ---------------------------------------------
@@ -224,7 +225,7 @@ class ColumnsLayout:
     cellpy ``columns``. Steps: the named ``columns``, else every step column.
     """
 
-    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table:
+    def table(self, cell: object, frame: FrameLike, request: ReadRequest) -> Table:
         if request.what == "summary":
             columns, data, ref_cycle, warnings = _summary_table(
                 cell, frame, request.series or DEFAULT_SERIES, request.retention_ref
@@ -240,7 +241,7 @@ class ColumnsLayout:
 
 
 def _summary_table(
-    cell: Any, frame: Any, series: tuple[str, ...], retention_ref: int | None
+    cell: object, frame: FrameLike, series: tuple[str, ...], retention_ref: int | None
 ) -> tuple[list, dict, int | None, list[str]]:
     """The summary vocabulary, one series at a time; capacity retention last."""
     cycles = cycle_numbers(frame, "summary")
@@ -266,7 +267,7 @@ def _summary_table(
     return columns, data, ref_cycle, warnings
 
 
-def _summary_series(cell: Any, frame: Any, name: str, cycles: list[Any]) -> tuple[dict, list, str | None]:
+def _summary_series(cell: object, frame: FrameLike, name: str, cycles: list[Any]) -> tuple[dict, list, str | None]:
     """One summary series: its column, its values, and a warning when they are null."""
     source = cycle_source(frame, "summary") if name == "cycle" else SERIES_SOURCES[name]
     column = {"name": name, "unit": series_unit(cell, name), "source": source}
@@ -284,7 +285,7 @@ def _summary_series(cell: Any, frame: Any, name: str, cycles: list[Any]) -> tupl
     return column, column_values(frame, source), None
 
 
-def _passthrough_columns(frame, names: tuple[str, ...]) -> tuple[list, dict, list[str]]:
+def _passthrough_columns(frame: FrameLike, names: tuple[str, ...]) -> tuple[list, dict, list[str]]:
     columns = []
     data: dict[str, list] = {}
     warnings: list[str] = []
@@ -299,7 +300,7 @@ def _passthrough_columns(frame, names: tuple[str, ...]) -> tuple[list, dict, lis
     return columns, data, warnings
 
 
-def step_columns(frame: Any) -> tuple[str, ...]:
+def step_columns(frame: FrameLike) -> tuple[str, ...]:
     """Every column of a steps frame, by name."""
     return tuple(str(name) for name in list(frame.columns))
 
@@ -307,7 +308,7 @@ def step_columns(frame: Any) -> tuple[str, ...]:
 # -- helpers for layouts (public: a connector's layout composes them) -----------------------------
 
 
-def series_unit(cell: Any, name: str) -> str | None:
+def series_unit(cell: object, name: str) -> str | None:
     """The unit of a summary-vocabulary name (``%``, the cell's charge / specific units, or none)."""
     if name in {"capacity_retention", "coulombic_efficiency"}:
         return "%"
@@ -338,7 +339,7 @@ def cycle_first(names: tuple[str, ...] | list[str]) -> tuple[str, ...]:
 
 
 def vocabulary_values(
-    cell: Any, frame: Any, name: str, cycles: list[Any], width: int
+    cell: object, frame: FrameLike, name: str, cycles: list[Any], width: int
 ) -> tuple[str | None, list[Any], list[str]]:
     """Unit, ``width`` values and warnings for a summary-vocabulary name."""
     unit = series_unit(cell, name)
@@ -354,7 +355,7 @@ def vocabulary_values(
     return unit, aligned(column_values(frame, source), width), []
 
 
-def raw_values(frame: Any, name: str, width: int) -> tuple[str | None, list[Any], list[str]]:
+def raw_values(frame: FrameLike, name: str, width: int) -> tuple[str | None, list[Any], list[str]]:
     """No unit, ``width`` values and warnings for a cellpy column read as is."""
     if not has_column(frame, name):
         return None, [None] * width, [f"column {name} is missing in this file"]
@@ -455,7 +456,7 @@ def read_cellpy(
     return result
 
 
-def _read_frame(cell: Any, item: ReadInput, request: ReadRequest) -> Any:
+def _read_frame(cell: object, item: ReadInput, request: ReadRequest) -> FrameLike:
     """The ``summary`` / ``steps`` frame, sliced to one test when ``item.raw_uris`` is set."""
     frame = _frame(cell, request.what)
     if not item.raw_uris:

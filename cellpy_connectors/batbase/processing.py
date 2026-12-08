@@ -28,10 +28,12 @@ Cell-level targets and ``readings_tests`` come from the worker's
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from cellpy_connectors.batbase.formats import BULK_ENDPOINT, DEFAULT_SOURCE, raw_files, readings_payload
 from cellpy_connectors.batbase.metadata import cell_metadata
+from cellpy_connectors.client import JsonValue
+from cellpy_connectors.processing.cellpy_types import ReadingLike
 from cellpy_connectors.processing.pipeline import ProcessResult, TestJob, process_test
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 
@@ -44,6 +46,14 @@ __all__ = ["BatBaseProcessingSource", "ProcessResult", "process_test", "reading_
 RAW_FILES_HINT = " in BatBase (add them under Data files)"
 
 
+class BatBaseApi(Protocol):
+    """What processing needs from BatBase: ``get`` and ``post`` (a `BatBaseClient`, or a test's fake)."""
+
+    def get(self, endpoint: str, **params: Any) -> JsonValue: ...
+
+    def post(self, endpoint: str, payload: JsonValue) -> JsonValue: ...
+
+
 class BatBaseProcessingSource:
     """BatBase tests in, check-up readings out (`ProcessingSource`).
 
@@ -51,7 +61,7 @@ class BatBaseProcessingSource:
     ``label`` is the ``source`` the readings are posted under.
     """
 
-    def __init__(self, client: Any, *, label: str = DEFAULT_SOURCE) -> None:
+    def __init__(self, client: BatBaseApi, *, label: str = DEFAULT_SOURCE) -> None:
         self.client = client
         self.label = label
 
@@ -68,10 +78,10 @@ class BatBaseProcessingSource:
             loader_field="instrument_loader",
         )
 
-    def readings_payload(self, test_id: int, readings: Sequence[Any]) -> list[dict[str, Any]]:
+    def readings_payload(self, test_id: int, readings: Sequence[ReadingLike]) -> list[dict[str, Any]]:
         return readings_payload(test_id, readings)
 
-    def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> Any:
+    def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> JsonValue:
         return self.client.post(BULK_ENDPOINT, {"source": self.label, "readings": payload})
 
 

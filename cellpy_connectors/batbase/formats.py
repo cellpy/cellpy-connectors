@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.cellpy_types import FrameLike, ReadingLike
 from cellpy_connectors.processing.frames import column_values, cycle_numbers, cycle_source, has_column
 from cellpy_connectors.processing.ingest import CellpyTargetSpec
 from cellpy_connectors.processing.read import (
@@ -72,7 +75,7 @@ def primary_cellpy_uri(test_row: dict[str, Any]) -> str | None:
     return files[0]["uri"].strip() if files else None
 
 
-def readings_payload(test_id: int, readings) -> list[dict[str, Any]]:
+def readings_payload(test_id: int, readings: Iterable[ReadingLike]) -> list[dict[str, Any]]:
     """cellpy `Reading`s → items for ``test-observation/bulk``."""
     items = []
     for reading in readings:
@@ -123,7 +126,7 @@ def parse_cellpy_targets(text: str, test_ids: list[int]) -> dict[int, CellpyTarg
     return found
 
 
-def _uris_from_stamp_list(test_id: int, field: str, value: Any) -> tuple[str, ...]:
+def _uris_from_stamp_list(test_id: int, field: str, value: JsonValue) -> tuple[str, ...]:
     """Parse ``delta`` / ``manifest`` lists of uri strings or stamp objects."""
     if value is None:
         return ()
@@ -140,7 +143,7 @@ def _uris_from_stamp_list(test_id: int, field: str, value: Any) -> tuple[str, ..
     return tuple(uris)
 
 
-def _parse_readings_tests(test_id: int, value: Any) -> dict[int, tuple[str, ...]] | None:
+def _parse_readings_tests(test_id: int, value: JsonValue) -> dict[int, tuple[str, ...]] | None:
     """Parse ``readings_tests`` mapping ``{exp_id: [raw_uri, ...]}`` (batbase#1259)."""
     if value is None:
         return None
@@ -156,7 +159,7 @@ def _parse_readings_tests(test_id: int, value: Any) -> dict[int, tuple[str, ...]
     return out
 
 
-def _parse_one_target(test_id: int, value: Any) -> CellpyTargetSpec:
+def _parse_one_target(test_id: int, value: JsonValue) -> CellpyTargetSpec:
     if isinstance(value, str):
         target = value.strip()
         if not target:
@@ -268,14 +271,14 @@ class FilesRowsLayout:
     ``capacity_retention`` is derived from the reference cycle.
     """
 
-    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table:
+    def table(self, cell: object, frame: FrameLike, request: ReadRequest) -> Table:
         columns, data, ref_cycle, warnings = _files_table(cell, frame, request.what, request.columns, request.retention_ref)
         cycles = data.get("cycle") or cycle_numbers(frame, request.what)
         return Table(columns, data, ref_cycle if request.what == "summary" else None, cycles, warnings)
 
 
 def _files_table(
-    cell: Any, frame: Any, what: str, names: tuple[str, ...] | None, retention_ref: int | None
+    cell: object, frame: FrameLike, what: str, names: tuple[str, ...] | None, retention_ref: int | None
 ) -> tuple[list, dict, int | None, list[str]]:
     if names is None:
         names = DEFAULT_SERIES if what == "summary" else step_columns(frame)

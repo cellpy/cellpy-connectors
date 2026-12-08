@@ -7,19 +7,29 @@ The tools themselves are registered per area by the ``tools_*`` modules
 from __future__ import annotations
 
 import time
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from cellpy_connectors.batbase.client import BatBaseClient
 from cellpy_connectors.batbase.mcp.session import (
     McpAuthError,
     audit,
     clamp_page_size,
     client_for,
 )
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.errors import ConnectorError
+
+
+class SupportsGet(Protocol):
+    """What paging needs from a client: ``get`` (a `BatBaseClient`, or a test's fake)."""
+
+    def get(self, endpoint: str, **params: Any) -> JsonValue: ...
+
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -42,7 +52,7 @@ def _headers(ctx: Context | None) -> dict[str, str] | None:
     return dict(headers) if headers else None
 
 
-def entity_id(row: Any) -> Any:
+def entity_id(row: JsonValue) -> JsonValue:
     """Primary key from a BatBase row (`id` or ProjectSerializer's `pk`)."""
     if not isinstance(row, dict):
         return None
@@ -52,7 +62,7 @@ def entity_id(row: Any) -> Any:
     return None
 
 
-def project_ref(row: Any) -> Any:
+def project_ref(row: JsonValue) -> JsonValue:
     """Project FK: bare id, nested `{id|pk}`, or `project_id` when present."""
     if not isinstance(row, dict):
         return None
@@ -64,14 +74,14 @@ def project_ref(row: Any) -> Any:
     return project
 
 
-def project_summary(row: Any) -> dict[str, Any]:
+def project_summary(row: JsonValue) -> dict[str, Any]:
     return {
         "id": entity_id(row),
         "name": (row.get("name") or row.get("project_name") if isinstance(row, dict) else None),
     }
 
 
-def _page(payload: Any) -> tuple[list[Any], dict[str, Any]]:
+def _page(payload: JsonValue) -> tuple[list[Any], dict[str, Any]]:
     """Unpack one DRF list payload into ``(rows, meta)``."""
     if isinstance(payload, list):
         items = list(payload)
@@ -85,7 +95,7 @@ def _page(payload: Any) -> tuple[list[Any], dict[str, Any]]:
 
 
 def list_page(
-    client: Any,
+    client: SupportsGet,
     endpoint: str,
     *,
     page: int = 1,
@@ -156,7 +166,7 @@ def _public_error_message(exc: BaseException) -> str:
     return text
 
 
-def run_tool(tool: str, ctx: Context | None, args: dict[str, Any], fn):
+def run_tool[T](tool: str, ctx: Context | None, args: dict[str, Any], fn: Callable[[BatBaseClient], T]) -> T:
     started = time.monotonic()
     try:
         client = client_for(_headers(ctx))

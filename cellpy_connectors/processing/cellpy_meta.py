@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from cellpy_connectors.processing.files import distribution_version
-from cellpy_connectors.processing.frames import cycle_numbers, has_column, is_missing, json_scalar
+from cellpy_connectors.processing.frames import JsonScalar, cycle_numbers, has_column, is_missing, json_scalar
 from cellpy_connectors.processing.read_options import META_KEYS
 
 
-def meta_json(cell, path: Path) -> dict[str, Any]:
+def meta_json(cell: object, path: Path) -> dict[str, Any]:
     data = getattr(cell, "data", None)
     units = getattr(cell, "cellpy_units", None)
     summary = getattr(data, "summary", None) if data is not None else None
@@ -31,7 +31,7 @@ def meta_json(cell, path: Path) -> dict[str, Any]:
     for item in getattr(data, "raw_data_files", None) or []:
         raw_names.append(getattr(item, "name", None) or str(item))
 
-    def number(*names: str):
+    def number(*names: str) -> JsonScalar:
         for obj in (cell, data):
             if obj is None:
                 continue
@@ -41,7 +41,7 @@ def meta_json(cell, path: Path) -> dict[str, Any]:
                     return json_scalar(value)
         return None
 
-    def unit(name: str):
+    def unit(name: str) -> str | None:
         return getattr(units, name, None) if units is not None else None
 
     meta = {

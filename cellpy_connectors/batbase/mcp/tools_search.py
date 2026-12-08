@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import Context
 
 from cellpy_connectors.batbase.mcp.common import READ_ONLY, entity_id, list_page, run_tool
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mcp.server import MCPServer
 
-def register_search_tool(server) -> None:
+    from cellpy_connectors.batbase.client import BatBaseClient
+
+
+def register_search_tool(server: MCPServer) -> None:
     """Register ``bb_search``, in this order."""
     _add_bb_search(server)
 
 
-def _add_bb_search(server) -> None:
+def _add_bb_search(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_search(
         ctx: Context,
@@ -33,7 +38,7 @@ def _add_bb_search(server) -> None:
             "slurry": "slurry",
         }
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             route = routes.get(entity)
             if route is None:
                 return {"error": f"entity must be one of {sorted(routes)}", "q": q}

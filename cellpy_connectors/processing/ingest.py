@@ -184,7 +184,7 @@ def stream_ingest(
     ``run(fn, *args, **kwargs)`` calls ``build`` / ``append`` (e.g. `run_in_child`);
     ``None`` calls them here.
     """
-    def call(fn, *args, **kwargs):
+    def call(fn: Callable[..., object], *args: Any, **kwargs: Any) -> object:
         return fn(*args, **kwargs) if run is None else run(fn, *args, **kwargs)
 
     if spec is not None and spec.mode == "append":

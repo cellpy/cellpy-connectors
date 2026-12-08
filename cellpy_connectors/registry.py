@@ -22,7 +22,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
-from importlib.metadata import entry_points
+from importlib.metadata import EntryPoint, entry_points
 from typing import TYPE_CHECKING
 
 from cellpy_connectors.credentials import CredentialField
@@ -108,7 +108,7 @@ def _ensure_loaded() -> None:
             )
 
 
-def _add_from_entry_point(entry_point) -> str | None:
+def _add_from_entry_point(entry_point: EntryPoint) -> str | None:
     """Register one entry point's spec. Returns why it was skipped, else ``None``."""
     try:
         spec = entry_point.load()

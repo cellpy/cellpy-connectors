@@ -10,9 +10,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import typer
+
+if TYPE_CHECKING:  # pragma: no cover
+    from cellpy_connectors.batbase.client import BatBaseClient
+    from cellpy_connectors.processing.backend import DefaultCellpyBackend
+    from cellpy_connectors.processing.read import ReadResult
+    from cellpy_connectors.processing.readings import ReadingOptions
 
 batbase_app = typer.Typer(
     name="batbase",
@@ -37,7 +43,7 @@ _ANON_OPTION = typer.Option(False, "--anonymous", help="Skip authentication (loc
 _SCOPE_OPTION = typer.Option("read", "--scope", help="OAuth2 scope to request.")
 
 
-def _client(url: str | None, anonymous: bool, scope: str):
+def _client(url: str | None, anonymous: bool, scope: str) -> BatBaseClient:
     from cellpy_connectors.batbase.client import BatBaseClient
 
     return BatBaseClient(url, anonymous=anonymous, scope=scope)
@@ -66,7 +72,7 @@ def _path_map(option: str | None, *, hint: str | None = None) -> list[tuple[str,
         raise typer.BadParameter(str(exc), param_hint=hint) from exc
 
 
-def _backend():
+def _backend() -> DefaultCellpyBackend:
     """The cellpy calls for ``process``; tests replace this, like `_client`."""
     from cellpy_connectors.processing.backend import DefaultCellpyBackend
 
@@ -117,11 +123,11 @@ def batbase_get(
 
 
 def _reading_options_from_cli(
-    env: Any,
+    env: ReadingOptions,
     cycle_policy: str | None,
     rate_tolerance: float | None,
     balance_tolerance: float | None,
-):
+) -> ReadingOptions:
     """Merge CLI reading knobs over the environment's (``env``, `ReadingOptions`); CLI wins when set."""
     from cellpy_connectors.processing.readings import ReadingOptions
 
@@ -432,11 +438,13 @@ def batbase_read(
         raise typer.Exit(code=1)
 
 
-def _emitter(as_json: bool, to_json: Callable[[Any], dict[str, Any]] | None = None) -> Callable[[Any], None]:
+def _emitter(
+    as_json: bool, to_json: Callable[[ReadResult], dict[str, Any]] | None = None
+) -> Callable[[ReadResult], None]:
     """How ``read`` prints one result: a JSON line (``to_json``, default ``as_dict``), or a short line."""
     import json
 
-    def emit(result) -> None:
+    def emit(result: ReadResult) -> None:
         if as_json:
             typer.echo(json.dumps(to_json(result) if to_json else result.as_dict(), ensure_ascii=False))
         elif result.ok:

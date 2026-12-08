@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import Context
 
 from cellpy_connectors.batbase.mcp.common import DATA_TAG, READ_ONLY, entity_id, list_page, run_tool
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mcp.server import MCPServer
 
-def register_test_tools(server) -> None:
+    from cellpy_connectors.batbase.client import BatBaseClient
+
+
+def register_test_tools(server: MCPServer) -> None:
     """Register ``bb_list_tests``, ``bb_get_test``, in this order."""
     _add_bb_list_tests(server)
     _add_bb_get_test(server)
 
 
-def _add_bb_list_tests(server) -> None:
+def _add_bb_list_tests(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_list_tests(
         ctx: Context,
@@ -26,7 +31,7 @@ def _add_bb_list_tests(server) -> None:
     ) -> dict[str, Any]:
         """List electrochemical experiments (tests)."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
             if cell is not None:
                 filters["device"] = cell
@@ -54,12 +59,12 @@ def _add_bb_list_tests(server) -> None:
         )
 
 
-def _add_bb_get_test(server) -> None:
+def _add_bb_get_test(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_get_test(ctx: Context, id: int) -> dict[str, Any]:
         """Experiment detail including specific_basis and nested file URIs."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             row = client.get(f"test-experiment/{id}")
             files = [
                 {

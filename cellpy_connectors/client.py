@@ -27,6 +27,11 @@ from urllib3.util.retry import Retry
 
 from cellpy_connectors.errors import ConnectorAuthError, ConnectorError
 
+#: JSON as a connector's API sends it (objects, lists, numbers, strings, null).
+#: Not modelled: each endpoint has its own shape, and callers pick the keys
+#: they need. Used instead of a bare ``Any`` so signatures say what they carry.
+JsonValue = Any
+
 _RETRY_STATUSES = (429, 500, 502, 503, 504)
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 

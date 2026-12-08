@@ -15,13 +15,14 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.cellpy_types import FrameLike
 from cellpy_connectors.processing.paths import local_path
 
 
 class _CellSlice:
     """Lightweight per-experiment view over a loaded multi-test ``CellpyCell``."""
 
-    def __init__(self, parent, steps, summary, raw) -> None:
+    def __init__(self, parent: Any, steps: FrameLike, summary: FrameLike, raw: FrameLike) -> None:  # noqa: ANN401 - the loaded CellpyCell (untyped)
         self._parent = parent
         self.data = SimpleNamespace(
             steps=steps,
@@ -30,7 +31,7 @@ class _CellSlice:
             raw_units=parent.data.raw_units,
         )
 
-    def unit_scaler_from_raw(self, *args, **kwargs):
+    def unit_scaler_from_raw(self, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - cellpy's own return value
         return self._parent.unit_scaler_from_raw(*args, **kwargs)
 
 

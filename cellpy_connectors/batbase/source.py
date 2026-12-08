@@ -60,6 +60,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.errors import ConnectorAuthError, ConnectorError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -102,7 +103,7 @@ _NOM_CAP_UNITS: dict[str, tuple[float, str]] = {
 }
 
 
-def _float(value: Any) -> float | None:
+def _float(value: JsonValue) -> float | None:
     if value is None or value == "":
         return None
     try:
@@ -114,7 +115,7 @@ def _float(value: Any) -> float | None:
     return out
 
 
-def clean_text(value: Any) -> str | None:
+def clean_text(value: JsonValue) -> str | None:
     if value is None:
         return None
     text = str(value).strip()

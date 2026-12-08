@@ -98,7 +98,7 @@ class MemoryPolicy:
         return min(whole, chunked)
 
 
-def run_in_child(fn: Callable[..., Any], *args, **kwargs) -> Any:
+def run_in_child[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run ``fn`` in a fresh spawned process; a child killed by the OS raises ``ProcessingError``."""
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor

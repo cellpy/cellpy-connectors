@@ -14,12 +14,18 @@ import inspect
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Any
 
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.errors import ConnectorError, ProcessingError
+from cellpy_connectors.processing.cellpy_types import FrameLike, ReadingLike
+
+#: ``cellpy.utils.readings.checkup_readings``: a cell plus keywords -> readings.
+Checkup = Callable[..., list[ReadingLike]]
 
 
-def _default_extract(cell):
+def _default_extract(cell: object) -> list[ReadingLike]:
     """Default extract: ``checkup_readings`` with no reading-name rules."""
     try:
         return extract_checkup_readings(cell)
@@ -34,7 +40,7 @@ def bound_extract(
     options: ReadingOptions | None,
 ) -> Callable[[Any], Any]:
     """Build the extract callable for one test's reading-name rules / options."""
-    def extract(cell):
+    def extract(cell: object) -> list[ReadingLike]:
         try:
             return extract_checkup_readings(cell, rules=rules, names=names, options=options)
         except ReadingNamesError as exc:
@@ -68,7 +74,7 @@ class ReadingOptions:
     balance_tolerance: float | None = None
 
 
-def import_rate_token():
+def import_rate_token() -> ModuleType:
     try:
         from cellpy.utils import rate_token
     except ImportError as exc:  # pragma: no cover - depends on installed cellpy
@@ -79,7 +85,7 @@ def import_rate_token():
     return rate_token
 
 
-def _import_checkup():
+def _import_checkup() -> Callable[..., list[ReadingLike]]:
     try:
         from cellpy.utils.readings import checkup_readings
     except ImportError as exc:  # pragma: no cover
@@ -173,7 +179,7 @@ class ReadingRule:
     rate_tolerance: float | None = None
 
     @classmethod
-    def from_mapping(cls, rule: Any, *, where: str) -> ReadingRule:
+    def from_mapping(cls, rule: JsonValue, *, where: str) -> ReadingRule:
         """Check one rule object; ``where`` (e.g. ``"test 5 rule 1"``) starts each error."""
         if not isinstance(rule, Mapping):
             raise ReadingNamesError(f"{where}: must be an object")
@@ -222,7 +228,7 @@ class ReadingRule:
         return parsed[1] if parsed else None
 
 
-def _check_selector(cycles: Any, step: Any, rate: Any, name: str, where: str) -> None:
+def _check_selector(cycles: JsonValue, step: JsonValue, rate: JsonValue, name: str, where: str) -> None:
     if cycles is not None and step is not None:
         raise ReadingNamesError(f"{where}: give either 'cycles' or 'step', not both")
     # Allow name-only when the name itself carries a rate token.
@@ -236,7 +242,7 @@ def _check_selector(cycles: Any, step: Any, rate: Any, name: str, where: str) ->
         raise ReadingNamesError(f"{where}: 'rate' must be a reduced token such as c4, 1c or 3c4")
 
 
-def _check_tolerance(tolerance: Any, rate: Any, name: str, where: str) -> None:
+def _check_tolerance(tolerance: JsonValue, rate: JsonValue, name: str, where: str) -> None:
     if rate is None and split_rated_name(name) is None:
         raise ReadingNamesError(f"{where}: 'rate_tolerance' needs a 'rate'")
     if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
@@ -245,7 +251,7 @@ def _check_tolerance(tolerance: Any, rate: Any, name: str, where: str) -> None:
         raise ReadingNamesError(f"{where}: 'rate_tolerance' must be greater than 0")
 
 
-def _cycle_from_step(steps, step: int) -> int | None:
+def _cycle_from_step(steps: FrameLike | None, step: int) -> int | None:
     if steps is None or getattr(steps, "empty", True):
         return None
     column = "step" if "step" in steps.columns else "step_num" if "step_num" in steps.columns else None
@@ -271,9 +277,10 @@ def _checkup_kwargs(options: ReadingOptions | None) -> dict[str, Any]:
     return kwargs
 
 
-def _rename_reading(reading, name: str):
+def _rename_reading(reading: ReadingLike, name: str) -> ReadingLike:
     """Return a Reading-like object with ``name`` replaced."""
-    return type(reading)(
+    same_kind: Callable[..., ReadingLike] = type(reading)  # cellpy's Reading, or a test's fake
+    return same_kind(
         name=name,
         value=reading.value,
         unit=reading.unit,
@@ -282,17 +289,17 @@ def _rename_reading(reading, name: str):
     )
 
 
-def _filter_base(readings, base: str) -> list:
+def _filter_base(readings: Sequence[ReadingLike], base: str) -> list[ReadingLike]:
     return [r for r in readings if r.name == base]
 
 
 def extract_checkup_readings(
-    cell,
+    cell: object,
     *,
     rules: Sequence[ReadingRule] | None = None,
     names: Sequence[str] | None = None,
     options: ReadingOptions | None = None,
-) -> list:
+) -> list[ReadingLike]:
     """Run ``checkup_readings`` with reading rules or a list of rated names.
 
     With neither ``rules`` nor ``names``, behaviour matches today's default
@@ -323,12 +330,14 @@ def extract_checkup_readings(
     return _one_per_name(collected)
 
 
-def _is_default_extra(reading, capacity_posted: bool) -> bool:
+def _is_default_extra(reading: ReadingLike, capacity_posted: bool) -> bool:
     """ocv / dc_resistance, and an unrated capacity unless a named one was posted."""
     return reading.name in {"ocv", "dc_resistance"} or (reading.name in _CAPACITIES and not capacity_posted)
 
 
-def _cycle_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[ReadingRule]) -> tuple[list, bool]:
+def _cycle_rule_readings(
+    cell: object, checkup: Checkup, kwargs: dict[str, Any], rules: list[ReadingRule]
+) -> tuple[list[ReadingLike], bool]:
     """Readings for rules that pick a cycle; also whether a capacity was posted."""
     collected: list = []
     capacity_posted = False
@@ -353,7 +362,9 @@ def _cycle_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[Read
     return collected, capacity_posted
 
 
-def _rate_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[ReadingRule], capacity_posted: bool) -> list:
+def _rate_rule_readings(
+    cell: object, checkup: Checkup, kwargs: dict[str, Any], rules: list[ReadingRule], capacity_posted: bool
+) -> list[ReadingLike]:
     """Readings for rated rules: one ``rates=`` call, renamed to the requested names."""
     _require_rates()
     rate_token = import_rate_token()
@@ -386,11 +397,11 @@ def _rate_rule_readings(cell, checkup, kwargs: dict[str, Any], rules: list[Readi
     return collected
 
 
-def _one_per_name(collected: list) -> list:
+def _one_per_name(collected: list[ReadingLike]) -> list[ReadingLike]:
     """Deduplicate by name (last wins), then capacities, dc_resistance, ocv."""
     order = {"capacity": 0, "charge_capacity": 1, "dc_resistance": 2, "ocv": 3}
 
-    def sort_key(reading) -> tuple[int, str]:
+    def sort_key(reading: ReadingLike) -> tuple[int, str]:
         parsed = split_rated_name(reading.name)
         base = parsed[0] if parsed else reading.name
         return (order.get(base, 9), reading.name)

@@ -40,7 +40,7 @@ from cellpy_connectors.processing.memory import (
 )
 from cellpy_connectors.processing.paths import PATH_MAP_ENV_VAR, local_path, parse_path_map
 from cellpy_connectors.processing.pipeline import ProcessSettings
-from cellpy_connectors.processing.read import ReadResult, read_cellpy
+from cellpy_connectors.processing.read import ColumnsLayout, ReadInput, ReadRequest, ReadResult, read_cellpy
 from cellpy_connectors.processing.read import meta_json as _meta  # BatBase repo tool: cellpy_reference_check.py
 from cellpy_connectors.processing.read_options import (
     DEFAULT_SERIES,
@@ -108,6 +108,7 @@ __all__ = [
     "CellMetadata",
     "CellpyTargetSpec",
     "CellpyWriteInfo",
+    "ColumnsLayout",
     "DefaultCellpyBackend",
     "FilesTarget",
     "IngestInfo",
@@ -116,6 +117,8 @@ __all__ = [
     "ProcessResult",
     "ProcessSettings",
     "ProcessingError",
+    "ReadInput",
+    "ReadRequest",
     "ReadResult",
     "ReanchorNote",
     "ReanchorSettings",

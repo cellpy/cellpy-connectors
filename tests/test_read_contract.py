@@ -24,7 +24,9 @@ from typing import Any
 
 import pytest
 
-from cellpy_connectors.batbase_results import parse_cycles, parse_series, read_cellpy
+from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
+from cellpy_connectors.batbase_results import parse_cycles, parse_series
+from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
 from tests.test_batbase_read import Cell, FileId, Frame, _summary
 
 EXPECTED = Path(__file__).parent / "data" / "read_contract.txt"
@@ -50,23 +52,20 @@ def _read_json(path: Path, cell: Any, *, layout: str, raise_on_load: bool = Fals
             raise OSError("cannot open this file")
         return cell
 
-    result = read_cellpy(
-        path,
-        uri=options.pop("uri", str(path)),
-        test_id=options.pop("test_id", None),
+    item = ReadInput(path, options.pop("uri", str(path)), options.pop("test_id", None), options.pop("raw_uris", ()))
+    request = ReadRequest(
         what=what,
         series=series,
         columns=options.pop("columns", None),
         cycles=cycles,
         retention_ref=options.pop("retention_ref", None),
         max_rows=options.pop("max_rows", 10000 if layout == "columns" else None),
-        layout=layout,
-        load=load,
-        raw_uris=options.pop("raw_uris", ()),
-        path_map=options.pop("path_map", None),
+        path_map=options.pop("path_map", None) or [],
     )
     assert not options, options
-    return json.dumps(result.as_dict(), ensure_ascii=False)
+    if layout == "rows":
+        return json.dumps(files_row_json(read_cellpy(item, request, layout=FilesRowsLayout(), load=load)), ensure_ascii=False)
+    return json.dumps(read_cellpy(item, request, load=load).as_dict(), ensure_ascii=False)
 
 
 # -- scenarios ------------------------------------------------------------------------

@@ -12,13 +12,40 @@ from typer.testing import CliRunner
 from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase import cli as batbase_cli
+from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
 from cellpy_connectors.batbase_results import (
     META_KEYS,
     load_files_map,
     parse_cycles,
     parse_series,
-    read_cellpy,
 )
+from cellpy_connectors.processing.read import ReadInput, ReadRequest
+from cellpy_connectors.processing.read import read_cellpy as _pipeline_read
+
+
+def read_cellpy(path, *, layout="columns", load=None, raw_uris=(), path_map=None, uri, test_id, **options):
+    """The read API with one keyword per option, for these tests (#62 moved the options into
+    `ReadInput` / `ReadRequest`). ``layout="rows"`` reads with BatBase's `FilesRowsLayout`, and the
+    result's ``as_dict()`` is then the ``--files`` row JSON."""
+    item = ReadInput(path, uri, test_id, tuple(raw_uris))
+    request = ReadRequest(path_map=path_map or [], **options)
+    loader = {} if load is None else {"load": load}  # None: the real cellpy loader
+    if layout != "rows":
+        return _pipeline_read(item, request, **loader)
+    return _RowsView(_pipeline_read(item, request, layout=FilesRowsLayout(), **loader))
+
+
+class _RowsView:
+    """A `ReadResult` whose ``as_dict()`` is ``files_row_json``."""
+
+    def __init__(self, result):
+        self._result = result
+
+    def __getattr__(self, name):
+        return getattr(self._result, name)
+
+    def as_dict(self):
+        return files_row_json(self._result)
 
 
 class Frame:
@@ -843,16 +870,14 @@ def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
     )
     seen = {}
 
-    def fake_read(path, **kwargs):
-        seen.update(kwargs)
-        seen["path"] = path
+    def fake_read(item, request, **kwargs):
+        seen.update(raw_uris=item.raw_uris, test_id=item.test_id, path=item.path)
         from cellpy_connectors.batbase_results import ReadResult
 
         return ReadResult(
             ok=True,
-            test_id=kwargs.get("test_id"),
+            test_id=item.test_id,
             what="summary",
-            layout="rows",
             rows=0,
             columns=[{"name": "cycle", "unit": None, "source": "cycle_num"}],
             data={"cycle": []},

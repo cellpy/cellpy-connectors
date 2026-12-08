@@ -67,9 +67,11 @@ fails with a message that names the env var.
   (typed in #43).
 - Re-export every old name, private ones included — not chosen: the old
   paths keep the public API plus the one private name used outside this repo.
-- Known leftover: `processing/read.py` builds BatBase's `--files` row layout
-  (`_batbase_table`). It serves `read`, not processing; moved as it was. The
-  external-link key is now `CellMetadata.external_source` (#44).
+- BatBase's `--files` row layout used to live in `processing/read.py`
+  (`_batbase_table`); #62 moved it to `batbase/formats.py` (`FilesRowsLayout`,
+  `files_row_json`) behind `processing.read.TableLayout`. The external-link key
+  is `CellMetadata.external_source` (#44). No BatBase layout is left in
+  `processing/`.
 - `process_test` keeping a BatBase-shaped signature with injectable callables
   (before #44) — replaced: 22 parameters, BatBase calls inside the engine. A
   BatBase compatibility wrapper was not kept; its only callers were tests, the

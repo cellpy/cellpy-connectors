@@ -1,33 +1,53 @@
 """Read summary, steps, or metadata from a ``.cellpy`` file as JSON.
 
-`read_cellpy` does not write and does not call the network.
-``layout="columns"`` gives column-oriented JSON; ``layout="rows"`` gives the
-row-oriented shape BatBase's worker reads (``--files``).
+`read_cellpy(item, request)` reads one file (`ReadInput`) with the options of
+one command (`ReadRequest`). It does not write and does not call the network.
+A `TableLayout` decides which columns a table gets: `ColumnsLayout` (the
+default) is the column-oriented JSON of ``read --file``. A connector can bring
+its own layout; BatBase's ``--files`` rows are
+`cellpy_connectors.batbase.formats.FilesRowsLayout` (#62).
 """
 
 from __future__ import annotations
 
-import json
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, Protocol
 
 from cellpy_connectors.errors import ProcessingError
-from cellpy_connectors.processing.files import distribution_version, file_stamp
+from cellpy_connectors.processing.cellpy_meta import meta_json
+from cellpy_connectors.processing.files import file_stamp
 from cellpy_connectors.processing.frames import (
     cell_unit,
     column_values,
     cycle_numbers,
     cycle_source,
     has_column,
-    is_missing,
-    json_scalar,
     positive_attr,
 )
-from cellpy_connectors.processing.read_options import DEFAULT_SERIES, META_KEYS, SERIES_SOURCES
+from cellpy_connectors.processing.read_options import DEFAULT_SERIES, SERIES_SOURCES
 from cellpy_connectors.processing.slices import match_compact_test_ids
+
+__all__ = [
+    "ColumnsLayout",
+    "ReadInput",
+    "ReadRequest",
+    "ReadResult",
+    "Table",
+    "TableLayout",
+    "aligned",
+    "cycle_first",
+    "meta_json",
+    "raw_values",
+    "read_cellpy",
+    "retention_reference",
+    "retention_values",
+    "series_unit",
+    "step_columns",
+    "vocabulary_values",
+]
 
 
 def _default_load_cellpy(path: Path):
@@ -63,7 +83,7 @@ def _slice_frame_for_uris(
     raw_uris: tuple[str, ...],
     path_map: list[tuple[str, str]],
 ):
-    """Filter summary/steps to compact ids that match ``raw_uris`` (batbase graphs).
+    """Filter summary/steps to the compact ids that match ``raw_uris`` (one test of a cell-level file).
 
     Requires a ``test_id`` column on the frame. Cycle-number fallbacks are not
     used: cycle indices restart per test in campaign files, so filtering by
@@ -118,7 +138,7 @@ def _lookup_capacity(cycles: list[Any], capacities: list[Any], cycle: int) -> fl
     return None
 
 
-def _retention_reference(
+def retention_reference(
     cycles: list[Any], absolute: list[Any], retention_ref: int | None
 ) -> tuple[int | None, float | None, str | None]:
     """First positive discharge cycle, or ``retention_ref`` when that cycle has capacity."""
@@ -139,60 +159,129 @@ def _retention_reference(
     return retention_ref, ref_capacity, None
 
 
-def _summary_columns(cell, frame, series: tuple[str, ...], retention_ref: int | None) -> tuple[list, dict, int | None, list[str]]:
+def retention_values(values: list[Any], ref_capacity: float | None) -> list[Any]:
+    """``values`` as % of the reference capacity (``None`` where either is missing)."""
+    return [None if ref_capacity is None or value is None else value / ref_capacity * 100 for value in values]
+
+
+# -- what to read: one command's options, one file --------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReadRequest:
+    """The options of one ``read`` command, shared by every file it reads.
+
+    ``what`` is ``summary``, ``steps`` or ``meta``. ``series`` (summary
+    vocabulary) and ``columns`` (cellpy columns) select what to print; what
+    ``None`` means depends on the layout. ``cycles`` filters rows by cycle
+    number, ``max_rows`` caps them (``None``: no cap). ``path_map`` resolves raw
+    URIs when a cell-level file is sliced to one test (`ReadInput.raw_uris`).
+    """
+
+    what: str
+    series: tuple[str, ...] | None = None
+    columns: tuple[str, ...] | None = None
+    cycles: Callable[[int], bool] | None = None
+    retention_ref: int | None = None
+    max_rows: int | None = None
+    path_map: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ReadInput:
+    """One file to read. ``raw_uris`` (with ``test_id``) selects one test inside a cell-level file."""
+
+    path: Path
+    uri: str
+    test_id: int | None = None
+    raw_uris: tuple[str, ...] = ()
+
+
+class Table(NamedTuple):
+    """A layout's columns and values for one file, before rows are filtered.
+
+    ``cycles`` are the values the ``cycles`` filter and the row cap apply to.
+    """
+
+    columns: list[dict[str, Any]]
+    data: dict[str, list]
+    retention_ref_cycle: int | None
+    cycles: list[Any]
+    warnings: list[str]
+
+
+class TableLayout(Protocol):
+    """Which columns a ``summary`` / ``steps`` table gets, and their values."""
+
+    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table: ...
+
+
+# -- the column layout (``read --file`` / test ids) ---------------------------------------------
+
+
+class ColumnsLayout:
+    """Summary: the ``series`` vocabulary (default `DEFAULT_SERIES`) plus any extra
+    cellpy ``columns``. Steps: the named ``columns``, else every step column.
+    """
+
+    def table(self, cell: Any, frame: Any, request: ReadRequest) -> Table:
+        if request.what == "summary":
+            columns, data, ref_cycle, warnings = _summary_table(
+                cell, frame, request.series or DEFAULT_SERIES, request.retention_ref
+            )
+            if request.columns:
+                extra_columns, extra_data, extra_warnings = _passthrough_columns(frame, request.columns)
+                columns.extend(extra_columns)
+                data.update(extra_data)
+                warnings.extend(extra_warnings)
+            return Table(columns, data, ref_cycle, data.get("cycle") or cycle_numbers(frame, "summary"), warnings)
+        columns, data, warnings = _passthrough_columns(frame, request.columns or step_columns(frame))
+        return Table(columns, data, None, cycle_numbers(frame, "steps"), warnings)
+
+
+def _summary_table(
+    cell: Any, frame: Any, series: tuple[str, ...], retention_ref: int | None
+) -> tuple[list, dict, int | None, list[str]]:
+    """The summary vocabulary, one series at a time; capacity retention last."""
     cycles = cycle_numbers(frame, "summary")
     absolute = (
         column_values(frame, "discharge_capacity_absolute")
         if has_column(frame, "discharge_capacity_absolute")
         else [None] * len(cycles)
     )
-    ref_cycle, ref_capacity, ref_warning = _retention_reference(cycles, absolute, retention_ref)
-    warning: list[str] = []
+    ref_cycle, ref_capacity, ref_warning = retention_reference(cycles, absolute, retention_ref)
+    warnings: list[str] = []
     if retention_ref is not None and "capacity_retention" in series and ref_warning:
-        warning.append(ref_warning)
-
+        warnings.append(ref_warning)
     columns = []
     data: dict[str, list] = {}
     for name in series:
-        source = cycle_source(frame, "summary") if name == "cycle" else SERIES_SOURCES[name]
-        if name == "cycle":
-            unit = None
-        elif name == "capacity_retention" or name == "coulombic_efficiency":
-            unit = "%"
-        elif name.endswith("_gravimetric"):
-            unit = cell_unit(cell, "gravimetric")
-        elif name.endswith("_areal"):
-            unit = cell_unit(cell, "areal")
-        else:
-            unit = cell_unit(cell, "charge")
-        columns.append({"name": name, "unit": unit, "source": source})
-        if name == "cycle":
-            data[name] = cycles
-            continue
-        if name == "capacity_retention":
-            data[name] = []
-            continue
-        if name.endswith("_gravimetric") and not positive_attr(cell, "mass", "active_mass"):
-            warning.append("no active mass: *_gravimetric is null")
-            data[name] = [None] * len(cycles)
-            continue
-        if name.endswith("_areal") and not positive_attr(cell, "active_electrode_area", "area"):
-            warning.append("no electrode area: *_areal is null")
-            data[name] = [None] * len(cycles)
-            continue
-        if not has_column(frame, source):
-            warning.append(f"column {source} is missing in this file")
-            data[name] = [None] * len(cycles)
-            continue
-        data[name] = column_values(frame, source)
+        column, values, warning = _summary_series(cell, frame, name, cycles)
+        columns.append(column)
+        data[name] = values
+        if warning:
+            warnings.append(warning)
     if "capacity_retention" in series:
-        values = data.get("discharge_capacity")
-        if values is None:
-            values = absolute
-        data["capacity_retention"] = [
-            None if ref_capacity is None or value is None else value / ref_capacity * 100 for value in values
-        ]
-    return columns, data, ref_cycle, warning
+        data["capacity_retention"] = retention_values(data.get("discharge_capacity", absolute), ref_capacity)
+    return columns, data, ref_cycle, warnings
+
+
+def _summary_series(cell: Any, frame: Any, name: str, cycles: list[Any]) -> tuple[dict, list, str | None]:
+    """One summary series: its column, its values, and a warning when they are null."""
+    source = cycle_source(frame, "summary") if name == "cycle" else SERIES_SOURCES[name]
+    column = {"name": name, "unit": series_unit(cell, name), "source": source}
+    nulls = [None] * len(cycles)
+    if name == "cycle":
+        return column, cycles, None
+    if name == "capacity_retention":
+        return column, [], None  # filled in from the reference capacity
+    if name.endswith("_gravimetric") and not positive_attr(cell, "mass", "active_mass"):
+        return column, nulls, "no active mass: *_gravimetric is null"
+    if name.endswith("_areal") and not positive_attr(cell, "active_electrode_area", "area"):
+        return column, nulls, "no electrode area: *_areal is null"
+    if not has_column(frame, source):
+        return column, nulls, f"column {source} is missing in this file"
+    return column, column_values(frame, source), None
 
 
 def _passthrough_columns(frame, names: tuple[str, ...]) -> tuple[list, dict, list[str]]:
@@ -210,11 +299,16 @@ def _passthrough_columns(frame, names: tuple[str, ...]) -> tuple[list, dict, lis
     return columns, data, warnings
 
 
-def _step_columns(frame) -> tuple[str, ...]:
+def step_columns(frame: Any) -> tuple[str, ...]:
+    """Every column of a steps frame, by name."""
     return tuple(str(name) for name in list(frame.columns))
 
 
-def _series_unit(cell, name: str) -> str | None:
+# -- helpers for layouts (public: a connector's layout composes them) -----------------------------
+
+
+def series_unit(cell: Any, name: str) -> str | None:
+    """The unit of a summary-vocabulary name (``%``, the cell's charge / specific units, or none)."""
     if name in {"capacity_retention", "coulombic_efficiency"}:
         return "%"
     if name.endswith("_gravimetric"):
@@ -228,25 +322,28 @@ def _series_unit(cell, name: str) -> str | None:
     return None
 
 
-def _aligned(values: list[Any], width: int) -> list[Any]:
+def aligned(values: list[Any], width: int) -> list[Any]:
+    """``values`` cut or padded with ``None`` to ``width``."""
     if len(values) == width:
         return values
     return (values + [None] * width)[:width]
 
 
-def _cycle_first(names: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+def cycle_first(names: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """``names`` with ``cycle`` moved to the front when present."""
     ordered = list(names)
     if "cycle" in ordered:
         ordered = ["cycle"] + [name for name in ordered if name != "cycle"]
     return tuple(ordered)
 
 
-def _vocabulary_values(
-    cell, frame, name: str, cycles: list[Any], width: int
+def vocabulary_values(
+    cell: Any, frame: Any, name: str, cycles: list[Any], width: int
 ) -> tuple[str | None, list[Any], list[str]]:
-    unit = _series_unit(cell, name)
+    """Unit, ``width`` values and warnings for a summary-vocabulary name."""
+    unit = series_unit(cell, name)
     if name == "cycle":
-        return unit, _aligned(cycles, width), []
+        return unit, aligned(cycles, width), []
     if name.endswith("_gravimetric") and not positive_attr(cell, "mass", "active_mass"):
         return unit, [None] * width, ["no active mass: *_gravimetric is null"]
     if name.endswith("_areal") and not positive_attr(cell, "active_electrode_area", "area"):
@@ -254,118 +351,19 @@ def _vocabulary_values(
     source = SERIES_SOURCES[name]
     if not has_column(frame, source):
         return unit, [None] * width, [f"column {name} is missing in this file"]
-    return unit, _aligned(column_values(frame, source), width), []
+    return unit, aligned(column_values(frame, source), width), []
 
 
-def _raw_values(frame, name: str, width: int) -> tuple[str | None, list[Any], list[str]]:
+def raw_values(frame: Any, name: str, width: int) -> tuple[str | None, list[Any], list[str]]:
+    """No unit, ``width`` values and warnings for a cellpy column read as is."""
     if not has_column(frame, name):
         return None, [None] * width, [f"column {name} is missing in this file"]
-    return None, _aligned(column_values(frame, name), width), []
-
-
-def _batbase_table(
-    cell, frame, what: str, names: tuple[str, ...] | None, retention_ref: int | None
-) -> tuple[list, dict, int | None, list[str]]:
-    """Columns for BatBase's row layout.
-
-    ``names is None`` selects the summary vocabulary, or every step column.
-    Names in ``SERIES_SOURCES`` are translated. Any other name is read from
-    the frame. ``cycle`` is first when it is in the selection.
-    """
-    if names is None:
-        names = DEFAULT_SERIES if what == "summary" else _step_columns(frame)
-    names = _cycle_first(names)
-    width = len(frame)
-    cycles = _aligned(cycle_numbers(frame, what), width)
-    if has_column(frame, "discharge_capacity_absolute"):
-        absolute = _aligned(column_values(frame, "discharge_capacity_absolute"), width)
-    else:
-        absolute = [None] * width
-    ref_cycle, ref_capacity, ref_warning = _retention_reference(cycles, absolute, retention_ref)
-    columns: list[dict[str, str | None]] = []
-    data: dict[str, list] = {}
-    warnings: list[str] = []
-    if "capacity_retention" in names and ref_warning:
-        warnings.append(ref_warning)
-    for name in names:
-        if name == "capacity_retention":
-            columns.append({"name": name, "unit": "%", "source": "derived"})
-            continue
-        if name in SERIES_SOURCES:
-            unit, values, notes = _vocabulary_values(cell, frame, name, cycles, width)
-            source = cycle_source(frame, what) if name == "cycle" else SERIES_SOURCES[name]
-        else:
-            unit, values, notes = _raw_values(frame, name, width)
-            source = name
-        warnings.extend(notes)
-        columns.append({"name": name, "unit": unit, "source": source})
-        data[name] = values
-    if any(column["name"] == "capacity_retention" for column in columns):
-        base = data.get("discharge_capacity", absolute)
-        data["capacity_retention"] = [
-            None if ref_capacity is None or value is None else value / ref_capacity * 100 for value in base
-        ]
-    return columns, data, ref_cycle, list(dict.fromkeys(warnings))
-
-
-def meta_json(cell, path: Path) -> dict[str, Any]:
-    data = getattr(cell, "data", None)
-    units = getattr(cell, "cellpy_units", None)
-    summary = getattr(data, "summary", None) if data is not None else None
-    cycles = cycle_numbers(summary, "summary") if summary is not None else []
-    times: list[Any] = []
-    if summary is not None and has_column(summary, "date_time"):
-        times = [json_scalar(value) for value in summary["date_time"]]
-        times = [value for value in times if value is not None]
-    raw_names = []
-    for item in getattr(data, "raw_data_files", None) or []:
-        raw_names.append(getattr(item, "name", None) or str(item))
-
-    def number(*names: str):
-        for obj in (cell, data):
-            if obj is None:
-                continue
-            for name in names:
-                value = getattr(obj, name, None)
-                if not is_missing(value):
-                    return json_scalar(value)
-        return None
-
-    def unit(name: str):
-        return getattr(units, name, None) if units is not None else None
-
-    meta = {
-        "cell_name": getattr(cell, "cell_name", None),
-        "mass": number("mass", "active_mass"),
-        "mass_unit": unit("mass"),
-        "area": number("active_electrode_area", "area"),
-        "area_unit": unit("area"),
-        "nominal_capacity": number("nominal_capacity", "nom_cap"),
-        "nominal_capacity_unit": unit("nominal_capacity"),
-        "instrument": getattr(cell, "tester", None) or getattr(cell, "instrument", None),
-        "raw_file_names": raw_names,
-        "cycles": len({cycle for cycle in cycles if cycle is not None}) or None,
-        "first_test_time": times[0] if times else None,
-        "last_test_time": times[-1] if times else None,
-        "cellpy_version": distribution_version("cellpy"),
-        "file_format": _cellpy_file_format(path),
-    }
-    return {key: meta[key] for key in META_KEYS}
-
-
-def _cellpy_file_format(path: Path) -> str | None:
-    try:
-        with zipfile.ZipFile(path) as archive:
-            document = json.loads(archive.read("meta.json"))
-    except (OSError, KeyError, json.JSONDecodeError, zipfile.BadZipFile):
-        return None
-    version_number = document.get("cellpy_file_version")
-    return f"v{version_number}" if version_number else None
+    return None, aligned(column_values(frame, name), width), []
 
 
 @dataclass
 class ReadResult:
-    """JSON for one ``read`` input."""
+    """JSON for one ``read`` input (`as_dict`: the column layout's JSON)."""
 
     ok: bool
     error: str | None = None
@@ -382,11 +380,8 @@ class ReadResult:
     retention_ref_cycle: int | None = None
     rows: int | None = None
     truncated: bool | None = None
-    layout: str = "columns"
 
     def as_dict(self) -> dict[str, Any]:
-        if self.layout == "rows":
-            return self._rows_dict()
         payload: dict[str, Any] = {
             "ok": self.ok,
             "error": self.error,
@@ -409,116 +404,45 @@ class ReadResult:
         payload["truncated"] = self.truncated
         return payload
 
-    def _rows_dict(self) -> dict[str, Any]:
-        """BatBase worker shape: string columns, a units map, and list rows."""
-        payload: dict[str, Any] = {
-            "test_id": self.test_id,
-            "ok": self.ok,
-            "error": self.error,
-        }
-        if not self.ok:
-            payload["mtime"] = self.mtime
-            return payload
-        if self.what == "meta":
-            payload["columns"] = []
-            payload["units"] = {}
-            payload["rows"] = []
-            payload["meta"] = self.meta
-            payload["mtime"] = self.mtime
-        else:
-            names = [column["name"] for column in (self.columns or [])]
-            table = self.data or {}
-            payload["columns"] = names
-            payload["units"] = {column["name"]: column["unit"] for column in (self.columns or [])}
-            payload["rows"] = [[table[name][index] for name in names] for index in range(self.rows or 0)]
-            payload["mtime"] = self.mtime
-            if self.truncated:
-                payload["truncated"] = True
-        if self.warnings:
-            payload["warnings"] = self.warnings
-        return payload
-
 
 def _slice_columns(columns: list[dict], data: dict[str, list], indexes: list[int]) -> dict[str, list]:
     return {column["name"]: [data[column["name"]][index] for index in indexes] for column in columns}
 
 
 def read_cellpy(
-    path: Path,
+    item: ReadInput,
+    request: ReadRequest,
     *,
-    uri: str,
-    test_id: int | None,
-    what: str,
-    series: tuple[str, ...] | None,
-    columns: tuple[str, ...] | None,
-    cycles: Callable[[int], bool] | None,
-    retention_ref: int | None,
-    max_rows: int | None,
-    layout: str = "columns",
+    layout: TableLayout | None = None,
     load: Callable[[Path], Any] = _default_load_cellpy,
-    raw_uris: tuple[str, ...] = (),
-    path_map: list[tuple[str, str]] | None = None,
 ) -> ReadResult:
     """Read one ``.cellpy`` file. Does not write and does not call the network.
 
-    ``layout="columns"`` is the ``--file`` / test-id JSON (``rows`` is a count).
-    ``layout="rows"`` is the BatBase ``--files`` JSON (``rows`` is a list of
-    lists). In that layout ``columns`` is the ``--columns`` selection, and
-    ``None`` selects the summary vocabulary or every step column. ``series``
-    is ignored. ``max_rows is None`` does not cap the table.
-
-    ``raw_uris`` (optional, with ``layout="rows"``) selects one BatBase
-    experiment inside a cell-level file via the same URI→compact-id match as
-    checkup ``readings_tests``.
+    ``layout`` (default `ColumnsLayout`) builds the table; rows are then
+    filtered by ``request.cycles`` and capped at ``request.max_rows``.
+    ``item.raw_uris`` (with ``item.test_id``) first slices a cell-level file to
+    one test, via the same URI → compact-id match as check-up
+    ``readings_tests``. Any failure is reported in the result, never raised.
     """
-    result = ReadResult(ok=True, test_id=test_id, uri=uri, what=what, path=str(path), layout=layout)
-    if not path.exists():
+    result = ReadResult(ok=True, test_id=item.test_id, uri=item.uri, what=request.what, path=str(item.path))
+    if not item.path.exists():
         result.ok = False
-        result.error = f"FileNotFoundError: {path} not found"
+        result.error = f"FileNotFoundError: {item.path} not found"
         return result
     try:
-        result.size, result.mtime = file_stamp(path)
-        cell = load(path)
-        if what == "meta":
-            result.meta = meta_json(cell, path)
+        result.size, result.mtime = file_stamp(item.path)
+        cell = load(item.path)
+        if request.what == "meta":
+            result.meta = meta_json(cell, item.path)
             return result
-        frame = _frame(cell, what)
-        if raw_uris:
-            if test_id is None:
-                raise ProcessingError("raw_uris requires a test_id")
-            frame = _slice_frame_for_uris(
-                cell,
-                frame,
-                what,
-                test_id=test_id,
-                raw_uris=raw_uris,
-                path_map=path_map or [],
-            )
-        warnings: list[str] = []
-        if layout == "rows":
-            built, table, ref_cycle, warnings = _batbase_table(cell, frame, what, columns, retention_ref)
-            if what == "summary":
-                result.retention_ref_cycle = ref_cycle
-            cycle_values = table.get("cycle") or cycle_numbers(frame, what)
-        elif what == "summary":
-            built, table, ref_cycle, warnings = _summary_columns(cell, frame, series or DEFAULT_SERIES, retention_ref)
-            if columns:
-                extra_columns, extra_table, extra_warnings = _passthrough_columns(frame, columns)
-                built.extend(extra_columns)
-                table.update(extra_table)
-                warnings.extend(extra_warnings)
-            result.retention_ref_cycle = ref_cycle
-            cycle_values = table.get("cycle") or cycle_numbers(frame, "summary")
-        else:
-            chosen = columns or _step_columns(frame)
-            built, table, warnings = _passthrough_columns(frame, chosen)
-            cycle_values = cycle_numbers(frame, "steps")
-        indexes, truncated = _select_rows(cycle_values, cycles, max_rows)
-        result.columns = built
-        result.data = _slice_columns(built, table, indexes)
+        table = (layout or ColumnsLayout()).table(cell, _read_frame(cell, item, request), request)
+        result.retention_ref_cycle = table.retention_ref_cycle
+        indexes, truncated = _select_rows(table.cycles, request.cycles, request.max_rows)
+        result.columns = table.columns
+        result.data = _slice_columns(table.columns, table.data, indexes)
         result.rows = len(indexes)
         result.truncated = truncated
-        result.warnings = list(dict.fromkeys(warnings))
+        result.warnings = list(dict.fromkeys(table.warnings))
     except Exception as exc:  # noqa: BLE001 - reported in the result
         result.ok = False
         result.error = f"{type(exc).__name__}: {exc}"
@@ -529,3 +453,15 @@ def read_cellpy(
         result.truncated = None
         result.warnings = []
     return result
+
+
+def _read_frame(cell: Any, item: ReadInput, request: ReadRequest) -> Any:
+    """The ``summary`` / ``steps`` frame, sliced to one test when ``item.raw_uris`` is set."""
+    frame = _frame(cell, request.what)
+    if not item.raw_uris:
+        return frame
+    if item.test_id is None:
+        raise ProcessingError("raw_uris requires a test_id")
+    return _slice_frame_for_uris(
+        cell, frame, request.what, test_id=item.test_id, raw_uris=item.raw_uris, path_map=request.path_map
+    )

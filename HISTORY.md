@@ -2,12 +2,59 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+A structural release: the package is split into a connector-neutral
+`processing` layer and a `batbase` connector, behind a documented extension
+point. CLI commands, options and JSON output are unchanged, apart from the
+`extract` fix below.
+
+* **Deprecated old import paths**: `cellpy_connectors.batbase_results`,
+  `batbase_source`, `batbase_cli`, `reading_names` and `batbase_mcp` still
+  work, but importing one raises a `DeprecationWarning` that names its new
+  path. They are removed in 0.4.0. Use `cellpy_connectors.processing.*` and
+  `cellpy_connectors.batbase.*`; run the MCP server as `batbase-mcp` or
+  `python -m cellpy_connectors.batbase.mcp` (#45, #64).
+* **New package layout**: `cellpy_connectors.processing` holds the
+  connector-neutral cellpy side (pipeline, path mapping, memory policy,
+  ingest, state of charge, checkup readings, reading `.cellpy` files) and
+  never imports a connector. `cellpy_connectors.batbase` holds the BatBase
+  client, metadata source, processing source, formats, CLI and MCP server
+  (#45).
+* **Connector extension point**: connectors register through entry points,
+  each with its own CLI sub-app, and share authentication and error types
+  (README "Adding a connector") (#49).
+* **Processing pipeline API** (Python API change):
+  `processing.pipeline.process_test(source, backend, test_id, *, target,
+  extract, settings)` replaces the old `process_test(client, test_id,
+  load=..., save=..., ...)` keywords. A connector supplies a
+  `ProcessingSource`; the cellpy calls sit behind `CellpyBackend`
+  (`DefaultCellpyBackend`); `ProcessSettings` holds the path map, dry run,
+  cellpy root, memory, reading and SoC settings. BatBase plugs in as
+  `BatBaseProcessingSource` (#44).
+* **Read API** (Python API change): `read_cellpy(item, request, *, layout,
+  load)` takes a `ReadInput` and a `ReadRequest`; table layouts decide the
+  output shape, and BatBase's `--files` rows live in `batbase` (#62).
+* **Typed models**: `IngestInfo`, `CellpyWriteInfo`, `SocReport`,
+  `ReadingRule` and `ReadingNames` replace dict payloads; the JSON is
+  unchanged (#43).
+* **Settings in one place per owner**: `ProcessingSettings` and
+  `BatBaseSettings` read every environment variable; the README lists them
+  all. Names and meanings are unchanged (#46).
+* **`batbase extract` without `--instrument`** exits 2 with one clear message
+  (#59).
 * **BatBase User MCP**: map BatBase `ProjectSerializer` `pk`/`project_name` into
   tool `id`/`name`; keep genuine null `project` on unassigned cells while
   surfacing assigned project ids; honour tool `page`/`page_size` by remapping
   onto BatBase's fixed API page size (the query param is ignored); raise MCP
   `ToolError` so HTTP/auth failures return `isError: true` without leaking
-  long/sensitive payloads.
+  long/sensitive payloads (#53). The rate limiter is bounded and thread-safe,
+  every tool is tested, and the tools live in one module per area; tool
+  names, schemas and order are unchanged (#47, #55).
+* **Code quality**: ruff and mypy run in CI (#42); the package is fully
+  type-annotated (mypy `disallow_untyped_defs`), with cellpy objects typed
+  through structural protocols so cellpy stays optional (#63); the test run
+  is warning-free, and deprecations from this package fail the tests (#65).
 
 ## [0.2.0] - 2026-12-06
 

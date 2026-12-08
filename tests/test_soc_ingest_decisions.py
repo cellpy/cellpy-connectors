@@ -168,3 +168,105 @@ def test_plan_ingest(manifest: Any, current: list[Any], force: bool, mode: str, 
 def test_plan_ingest_needs_current_stamps() -> None:
     with pytest.raises(ProcessingError, match="plan_ingest needs at least one current raw stamp"):
         plan_ingest(manifest=[A], current=[])
+
+
+# -- stream_ingest / ingest_raws: the paths and errors around the streamed build ------------
+
+
+def _spec(**kwargs: Any) -> Any:
+    from cellpy_connectors.processing.ingest import CellpyTargetSpec
+
+    return CellpyTargetSpec(target="out.cellpy", **kwargs)
+
+
+class Calls:
+    def __init__(self, appended: list[str] | None = None) -> None:
+        self.appended = ["new.csv"] if appended is None else appended
+        self.builds: list[tuple[Any, ...]] = []
+        self.appends: list[tuple[Any, ...]] = []
+
+    def build(self, paths: Any, loader: str, out: Any, mode: str, **kwargs: Any) -> None:
+        self.builds.append((paths, loader, mode, kwargs))
+
+    def append(self, existing: Any, paths: Any, loader: str, out: Any, **kwargs: Any) -> list[str]:
+        self.appends.append((existing, paths, loader, kwargs))
+        return self.appended
+
+
+def _stream(tmp_path: Any, calls: Calls, paths: list[Any], spec: Any, path_map: list[Any] | None = None, run: Any = None) -> Any:
+    from cellpy_connectors.processing.ingest import stream_ingest
+
+    out = tmp_path / "out.cellpy"
+    stream_ingest(paths, "pec_csv", out, mode="campaign", spec=spec, path_map=path_map or [], build=calls.build,
+                  append=calls.append, get_kwargs={"k": 1}, run=run)
+    return out
+
+
+def test_build_gets_paths_mode_and_kwargs(tmp_path: Any) -> None:
+    calls = Calls()
+    _stream(tmp_path, calls, [tmp_path / "a.csv"], _spec(mode="create"))
+    assert calls.builds == [([tmp_path / "a.csv"], "pec_csv", "campaign", {"k": 1})]
+
+
+def test_run_wraps_the_call(tmp_path: Any) -> None:
+    ran: list[str] = []
+    calls = Calls()
+    _stream(tmp_path, calls, [tmp_path / "a.csv"], None, run=lambda fn, *a, **k: ran.append(fn.__name__) or fn(*a, **k))
+    assert ran == ["build"] and len(calls.builds) == 1
+
+
+@pytest.mark.parametrize(("spec", "message"), [(None, "load needs at least one raw path."), ("create", "create needs at least one raw path.")])
+def test_build_needs_paths(tmp_path: Any, spec: Any, message: str) -> None:
+    with pytest.raises(ProcessingError, match=message):
+        _stream(tmp_path, Calls(), [], None if spec is None else _spec(mode=spec))
+
+
+def test_append_uses_the_existing_file(tmp_path: Any) -> None:
+    existing = tmp_path / "old.cellpy"
+    existing.write_bytes(b"old")
+    calls = Calls()
+    _stream(tmp_path, calls, [tmp_path / "b.csv"], _spec(mode="append", existing=str(existing)))
+    assert calls.appends == [(existing, [tmp_path / "b.csv"], "pec_csv", {"k": 1})]
+
+
+def test_append_resolves_existing_through_the_path_map(tmp_path: Any) -> None:
+    (tmp_path / "share").mkdir()
+    (tmp_path / "share" / "old.cellpy").write_bytes(b"old")
+    calls = Calls()
+    _stream(tmp_path, calls, [tmp_path / "b.csv"], _spec(mode="append", existing="smb://share/old.cellpy"),
+            path_map=[("smb://share", str(tmp_path / "share"))])
+    assert calls.appends[0][0] == tmp_path / "share" / "old.cellpy"
+
+
+def test_append_with_nothing_new_copies_the_existing_file(tmp_path: Any) -> None:
+    existing = tmp_path / "old.cellpy"
+    existing.write_bytes(b"old-bytes")
+    out = _stream(tmp_path, Calls(appended=[]), [tmp_path / "b.csv"], _spec(mode="append", existing=str(existing)))
+    assert out.read_bytes() == b"old-bytes"
+
+
+@pytest.mark.parametrize(
+    ("existing", "paths", "message"),
+    [
+        (None, ["b.csv"], "append mode needs existing .cellpy path in targets."),
+        ("smb://share/missing.cellpy", ["b.csv"], "existing .cellpy not found: smb://share/missing.cellpy"),
+        ("HERE", [], "append mode needs at least one new raw path."),
+    ],
+)
+def test_append_errors(tmp_path: Any, existing: Any, paths: list[str], message: str) -> None:
+    if existing == "HERE":
+        existing = str(tmp_path / "old.cellpy")
+        (tmp_path / "old.cellpy").write_bytes(b"old")
+    with pytest.raises(ProcessingError, match=message):
+        _stream(tmp_path, Calls(), [tmp_path / p for p in paths], _spec(mode="append", existing=existing),
+                path_map=[("smb://share", str(tmp_path / "share"))])
+
+
+def test_ingest_raws_reports_uris_it_cannot_find(tmp_path: Any) -> None:
+    from cellpy_connectors.processing.ingest import ingest_raws
+
+    (tmp_path / "a.csv").write_text("a")
+    spec = _spec(mode="append", delta_uris=("smb://raw/a.csv", "smb://nowhere/b.csv", "smb://raw/gone.csv"))
+    with pytest.raises(ProcessingError) as caught:
+        ingest_raws(owner_uris=[], owner_paths=[], spec=spec, path_map=[("smb://raw", str(tmp_path))])
+    assert str(caught.value) == "append delta uris not found locally: ['smb://nowhere/b.csv', 'smb://raw/gone.csv']"

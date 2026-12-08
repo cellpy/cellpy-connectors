@@ -103,3 +103,8 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_files.py::test_other_members_keep_bytes_date_compression_and_order | yes | | processing.files.replace_zip_member | #72 | stamp and SoC rewrite keep every other .cellpy member byte for byte |
 | tests/test_files.py::test_a_failure_leaves_the_file_and_no_temporary | yes | | processing.files.replace_zip_member | #72 | atomic: original untouched, no .<stem>.<tag> file |
 | tests/test_files.py::test_a_missing_member_is_reported | no | | processing.files.replace_zip_member | #72 | ProcessingError (was silent) |
+| tests/test_reading_extract.py::test_cycles_rule_uses_the_last_cycle_and_drops_cycle_policy | yes | | processing.readings.extract_checkup_readings | #74 | fake checkup_readings; cycle path ran nowhere else without the Test13311 fixture |
+| tests/test_reading_extract.py::test_rated_rules_share_one_rates_call_and_are_renamed | yes | | processing.readings.extract_checkup_readings | #74 | one rates= call, canonical tokens, tolerance wins, renaming |
+| tests/test_reading_extract.py::test_plain_capacity_is_kept_only_before_a_rated_one | no | | processing.readings._rate_rule_readings | #74 | pins an order dependence as is; change deliberately (follow-up) |
+| tests/test_read_options.py::test_cycles_errors | yes | | processing.read_options.parse_cycles | #74 | every bad --cycles shape, message word for word |
+| tests/test_read_options.py::test_files_columns_errors | yes | | processing.read_options.parse_files_columns | #74 | --files --columns messages word for word |

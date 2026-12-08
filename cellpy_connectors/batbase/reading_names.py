@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cellpy_connectors.client import JsonValue
-from cellpy_connectors.processing.readings import RULE_KEYS, ReadingNamesError, ReadingRule, split_rated_name
+from cellpy_connectors.processing.reading_rules import RULE_KEYS, ReadingNamesError, ReadingRule, split_rated_name
 
 __all__ = [
     "RULE_KEYS",

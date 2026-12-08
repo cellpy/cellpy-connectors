@@ -1,11 +1,10 @@
-"""Package layout rules (#45): processing is connector-neutral, nothing uses the old paths.
+"""Package layout rules (#45): processing is connector-neutral, the old paths are gone.
 
 - ``cellpy_connectors.processing`` never imports ``cellpy_connectors.batbase``
   (or the old BatBase module paths);
 - no module imports a ``_``-prefixed name from another package module;
 - no module grows past the size limit;
-- no module imports an old import path (they are deprecated, #64; see
-  ``tests/test_old_import_paths.py``);
+- the old import paths (deprecated in 0.3, #64) were removed in 0.4.0 (#75);
 - importing the BatBase connector or the processing layer does not import cellpy.
 
 The import checks read the source (AST), so lazy imports inside functions count too.
@@ -14,9 +13,12 @@ The import checks read the source (AST), so lazy imports inside functions count 
 from __future__ import annotations
 
 import ast
+import importlib
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "cellpy_connectors"
 MAX_LINES = 620
@@ -31,14 +33,12 @@ BATBASE_MODULES = (
     "cellpy_connectors.reading_names",
 )
 
-#: The deprecated old import paths (#45, #64), and the files that hold them.
-OLD_PATHS = BATBASE_MODULES[1:]
-OLD_PATH_FILES = (
-    PACKAGE / "batbase_results.py",
-    PACKAGE / "batbase_source.py",
-    PACKAGE / "batbase_cli.py",
-    PACKAGE / "reading_names.py",
-    *sorted((PACKAGE / "batbase_mcp").glob("*.py")),
+#: The old import paths, removed in 0.4.0 (#75); see the README for their replacements.
+OLD_PATHS = (
+    *BATBASE_MODULES[1:],
+    "cellpy_connectors.batbase_mcp.server",
+    "cellpy_connectors.batbase_mcp.session",
+    "cellpy_connectors.batbase_mcp.tools",
 )
 
 
@@ -91,16 +91,16 @@ def test_no_module_is_too_long() -> None:
     assert {name: n for name, n in sizes.items() if n > MAX_LINES} == {}
 
 
-def test_no_module_imports_an_old_path() -> None:
-    offenders = [
-        f"{path.relative_to(PACKAGE)}:{node.lineno} imports {module}"
-        for path in _modules()
-        if path not in OLD_PATH_FILES
-        for node in _imports(path)
-        for module in _imported_modules(node)
-        if any(module == m or module.startswith(m + ".") for m in OLD_PATHS)
-    ]
-    assert offenders == []
+@pytest.mark.parametrize("name", OLD_PATHS)
+def test_old_import_paths_are_gone(name: str) -> None:
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(name)
+
+
+def test_old_mcp_module_no_longer_runs() -> None:
+    out = subprocess.run([sys.executable, "-m", "cellpy_connectors.batbase_mcp", "--help"], capture_output=True, text=True)
+    assert out.returncode != 0
+    assert "No module named cellpy_connectors.batbase_mcp" in out.stderr
 
 
 def test_batbase_and_processing_import_without_cellpy() -> None:

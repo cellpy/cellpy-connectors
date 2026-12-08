@@ -113,3 +113,5 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_reading_names.py::test_cellpy_rates_return_only_rated_capacities_then_ocv | yes | | cellpy checkup_readings(rates=) contract | #79 | real Test13311; skips without the fixture (CI) |
 | tests/test_reading_extract.py::test_plain_capacity_is_dropped_in_either_order_when_a_capacity_is_asked | yes | | processing.readings._rate_rule_readings | #79 | order-independent (replaces the #74 pin) |
 | tests/test_reading_rules.py::test_name_list_refuses_rated_names_cellpy_never_rates | no | | batbase.reading_names.parse_reading_name_list | #79 | ocv_c4 / dc_resistance_1c refused |
+| tests/test_layers.py::test_old_import_paths_are_gone | yes | | package layout | #75 | the 8 old import paths raise ModuleNotFoundError |
+| tests/test_layers.py::test_old_mcp_module_no_longer_runs | no | | package layout | #75 | python -m cellpy_connectors.batbase_mcp fails |

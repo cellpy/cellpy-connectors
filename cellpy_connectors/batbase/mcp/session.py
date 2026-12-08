@@ -14,7 +14,7 @@ from cellpy_connectors.batbase.client import BatBaseClient
 from cellpy_connectors.batbase.settings import MCP_TOKEN_ENV_VAR, BatBaseSettings
 from cellpy_connectors.errors import ConnectorError
 
-logger = logging.getLogger("cellpy_connectors.batbase_mcp")
+logger = logging.getLogger("cellpy_connectors.batbase.mcp")
 
 TOKEN_ENV = MCP_TOKEN_ENV_VAR
 PAGE_SIZE_MAX = 50

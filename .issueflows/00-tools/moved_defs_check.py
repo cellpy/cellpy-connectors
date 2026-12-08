@@ -5,7 +5,7 @@ Copy the package before the change, then compare:
     cp -r cellpy_connectors /tmp/old/
     # ... move code ...
     uv run .issueflows/00-tools/moved_defs_check.py /tmp/old/cellpy_connectors cellpy_connectors \
-        --renames "_x->x,_y->y" --skip batbase_results.py
+        --renames "_x->x,_y->y" --skip compat_shim.py
 
 For each top-level function, class, or assignment in the old tree, the tool
 looks for a definition with the same name (after ``--renames``) in the new

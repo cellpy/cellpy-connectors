@@ -287,7 +287,7 @@ def test_search_routes_and_rejects_unknown_entities(run):
     ],
 )
 def test_connector_errors_become_tool_errors(run, error, message, caplog):
-    with caplog.at_level(logging.INFO, logger="cellpy_connectors.batbase_mcp"), pytest.raises(ToolError) as caught:
+    with caplog.at_level(logging.INFO, logger="cellpy_connectors.batbase.mcp"), pytest.raises(ToolError) as caught:
         run(FakeClient({"cell/99": error}), "bb_get_cell", id=99)
     assert str(caught.value) == message
     assert "tool=bb_get_cell status=error" in caplog.text
@@ -304,7 +304,7 @@ def test_rate_limit_errors_become_tool_errors(run, monkeypatch):
 
 
 def test_successful_calls_are_audited_without_arguments(run, caplog):
-    with caplog.at_level(logging.INFO, logger="cellpy_connectors.batbase_mcp"):
+    with caplog.at_level(logging.INFO, logger="cellpy_connectors.batbase.mcp"):
         run(FakeClient({"project": page({"pk": 7})}), "bb_list_projects", search="secret project")
     assert "tool=bb_list_projects status=ok" in caplog.text
     assert "secret project" not in caplog.text  # arguments are hashed

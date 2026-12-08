@@ -419,12 +419,21 @@ That gives `cellpy connectors configure mylims` and `cellpy connectors mylims â€
 | `cellpy_connectors.batbase` | everything BatBase: client, metadata source, processing source, worker formats, reading-name rules, CLI, MCP server |
 
 `processing` never imports a connector (a test checks this), so another
-connector can build its pipeline from it. The old module paths
-(`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
-`batbase_mcp`) still import, but they are deprecated: importing one raises a
-`DeprecationWarning` that names its new path, and they are removed in 0.4.0
-(#45, #64). `python -m cellpy_connectors.batbase_mcp` still runs until then;
-use `batbase-mcp` or `python -m cellpy_connectors.batbase.mcp`.
+connector can build its pipeline from it.
+
+The old module paths were deprecated in 0.3 and removed in 0.4.0 (#45, #64,
+#75). Import from their replacements:
+
+| Removed | Use |
+| --- | --- |
+| `cellpy_connectors.batbase_results` | `cellpy_connectors.processing.*` (pipeline, read, ingest, memory, SoC, â€¦) and `cellpy_connectors.batbase.processing` / `.formats` / `.metadata` |
+| `cellpy_connectors.batbase_source` | `cellpy_connectors.batbase.source` |
+| `cellpy_connectors.batbase_cli` | `cellpy_connectors.batbase.cli` |
+| `cellpy_connectors.reading_names` | `cellpy_connectors.processing.readings`, `processing.reading_rules`, `batbase.reading_names` |
+| `cellpy_connectors.batbase_mcp` (and `.server`, `.session`, `.tools`) | `cellpy_connectors.batbase.mcp` (and its submodules); run the server with `batbase-mcp` or `python -m cellpy_connectors.batbase.mcp` |
+
+The MCP audit logger is `cellpy_connectors.batbase.mcp` (it was
+`cellpy_connectors.batbase_mcp` before 0.4.0).
 
 ### Processing tests from another connector
 

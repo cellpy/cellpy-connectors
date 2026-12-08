@@ -17,8 +17,8 @@ as `BatBaseProcessingSource`. Environment variables are read only in
 `processing/settings.py`, `batbase/settings.py` and `credentials.py` (#46;
 README "Environment variables"). The old paths
 (`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
-`batbase_mcp`) are thin re-export modules, deprecated (they warn on import)
-and removed in 0.4.0 (#64).
+`batbase_mcp`) were removed in 0.4.0 (#75); the README lists their
+replacements.
 
 ## Stack / runtime
 

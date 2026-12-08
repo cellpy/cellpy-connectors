@@ -96,3 +96,7 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 - **Code under test** — modules/symbols (graphify can help).
 - **Issue** — GitHub number that introduced or last reviewed the test.
 - **Notes / demote?** — why essential, or candidate for demotion.
+| tests/test_frames.py::test_json_scalar_python_values | yes | | processing.frames.json_scalar | #73 | type-exact JSON per Python value (None for NaN/inf, ISO with Z) |
+| tests/test_frames.py::test_json_scalar_numpy_values | yes | | processing.frames.json_scalar | #73 | np.bool_ → bool, uint → int, float32/64 → float; importorskip numpy |
+| tests/test_frames.py::test_json_scalar_pandas_values | yes | | processing.frames.json_scalar | #73 | Timestamp tz, NaT, NA → null; importorskip pandas |
+| tests/test_frames.py::test_is_missing_pandas | no | | processing.frames.is_missing | #73 | pd.NA is missing (was TypeError) |

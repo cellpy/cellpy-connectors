@@ -348,3 +348,48 @@ def test_cli_rejects_bad_reading_names():
         ["batbase", "process", "1", "--reading-names", "not-a-rated-name", "--dry-run", "--anonymous"],
     )
     assert result.exit_code != 0
+
+
+# -- #79: what cellpy returns with rates=, and what is posted -------------------
+
+
+@pytest.fixture(scope="module")
+def cell13311():
+    import cellpy
+
+    return cellpy.get(
+        str(TEST13311),
+        instrument="pec_csv",
+        cycle_mode="full_cell",
+        nominal_capacity="64.0 Ah",
+        nom_cap_specifics="absolute",
+    )
+
+
+@needs_rates
+@needs_test13311
+def test_cellpy_rates_return_only_rated_capacities_then_ocv(cell13311):
+    """The contract #79 relies on: with rates=, no unrated capacity, and only capacities are rated."""
+    from cellpy.utils.readings import checkup_readings
+
+    names = [r.name for r in checkup_readings(cell13311, rates=["3c4", "c4", "c20"])]
+    assert "capacity" not in names and "charge_capacity" not in names
+    rated = [name for name in names if split_rated_name(name) is not None]
+    assert {split_rated_name(name)[0] for name in rated} <= {"capacity", "charge_capacity"}
+    assert names[: len(rated)] == rated, "rated capacities first, then ocv / dc_resistance"
+
+
+@needs_rates
+@needs_test13311
+def test_test13311_rated_name_posts_the_rated_capacity_and_ocv(cell13311):
+    readings = extract_checkup_readings(cell13311, names=["capacity_c4"])
+    assert [r.name for r in readings] == ["capacity_c4", "ocv"]
+    assert readings[0].value == pytest.approx(64.34, abs=0.01) and readings[0].cycle == 3
+
+
+@needs_rates
+@needs_test13311
+def test_test13311_cycle_rule_and_rate_rule_agree(cell13311):
+    by_cycle = extract_checkup_readings(cell13311, rules=[ReadingRule(reading="capacity", name="cap", cycles="3")])
+    by_rate = extract_checkup_readings(cell13311, rules=[ReadingRule(reading="capacity", name="cap", rate="c4")])
+    assert {r.name: (r.value, r.cycle) for r in by_cycle} == {r.name: (r.value, r.cycle) for r in by_rate}

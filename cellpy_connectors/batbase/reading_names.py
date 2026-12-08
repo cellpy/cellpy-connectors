@@ -65,6 +65,7 @@ def parse_reading_name_list(text: str) -> list[str]:
             raise ReadingNamesError(
                 f"Not a rated reading name (expected base_token such as capacity_c4): {name!r}"
             )
+        ReadingRule.rated(name)  # only capacities are rated (#79)
     return names
 
 

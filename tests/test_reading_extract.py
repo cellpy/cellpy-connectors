@@ -179,15 +179,22 @@ def test_rated_name_rule_uses_its_token(checkup: FakeCheckup) -> None:
     assert _names(found) == [("capacity_c4", 60.0, 3)]
 
 
-def test_plain_capacity_is_kept_only_before_a_rated_one(checkup: FakeCheckup) -> None:
-    """Pinned as is (#74 Q1): whether an unrated capacity survives depends on its place in the output."""
+def test_plain_capacity_is_dropped_in_either_order_when_a_capacity_is_asked(checkup: FakeCheckup) -> None:
+    """#79: the result does not depend on where cellpy puts an unrated capacity (it omits it with rates=)."""
     rule = [ReadingRule(reading="capacity", name="capacity_c4")]
+    for rated in (
+        [R("capacity", 50.0, cycle=9), R("capacity_c4", 60.0, cycle=3)],
+        [R("capacity_c4", 60.0, cycle=3), R("capacity", 50.0, cycle=9)],
+    ):
+        checkup.rated = rated
+        assert _names(extract_checkup_readings("cell", rules=rule)) == [("capacity_c4", 60.0, 3)]
 
-    checkup.rated = [R("capacity", 50.0, cycle=9), R("capacity_c4", 60.0, cycle=3)]
-    assert _names(extract_checkup_readings("cell", rules=rule)) == [("capacity", 50.0, 9), ("capacity_c4", 60.0, 3)]
 
-    checkup.rated = [R("capacity_c4", 60.0, cycle=3), R("capacity", 50.0, cycle=9)]
-    assert _names(extract_checkup_readings("cell", rules=rule)) == [("capacity_c4", 60.0, 3)]
+def test_plain_capacity_is_kept_when_no_capacity_is_asked(checkup: FakeCheckup) -> None:
+    # Only reachable with a rule built directly: from_mapping rejects rated non-capacity rules (#79).
+    checkup.rated = [R("capacity", 50.0, cycle=9), R("ocv", 3.6, "V", 9)]
+    found = extract_checkup_readings("cell", rules=[ReadingRule(reading="ocv", name="ocv_x", rate="c4")])
+    assert _names(found) == [("capacity", 50.0, 9), ("ocv", 3.6, 9)]
 
 
 def test_a_cycle_rule_capacity_drops_the_plain_one_from_the_rates_call(checkup: FakeCheckup) -> None:

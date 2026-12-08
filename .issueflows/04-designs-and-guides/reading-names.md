@@ -9,6 +9,8 @@ BatBase stage 9 + rate-based check-ups (store `rpt-rate-readings-scope.md`).
 | CLI | `--reading-names` accepts BatBase `{test_id: [rules]}` JSON file/object, or a comma-separated rated name list |
 | Grammar | `cellpy.utils.rate_token` only (same `AcB` / `cN` / `Nc` as BatBase `runs.rate_token`) |
 | Rate rules | `checkup_readings(rates=…)` — one reading per requested base×token |
+| What rates apply to (#79) | Only `capacity` / `charge_capacity`: cellpy rates nothing else. A rule rated by `rate` or by a rated `name` for any other reading (`ocv`, `dc_resistance`) is refused by `ReadingRule.from_mapping` ("a rate only applies to capacity or charge_capacity …"), and so is a name like `ocv_c4` in the name list. Before #79 it was accepted and silently posted nothing |
+| Posted with rates (#79) | Each requested rated capacity under its rule's name, plus `ocv` / `dc_resistance` from the default cycle. cellpy omits unrated capacities when given `rates=` (Test13311, cellpy 2.2.1), so no default `capacity` is posted. Whether a stray unrated capacity is kept is decided before reading cellpy's output (dropped when a capacity was asked for), so the result does not depend on order. On the cycle path a capacity rule likewise replaces the default capacity; a non-capacity cycle rule keeps it |
 | Cycle/step rules | explicit `cycle=` then rename to `name` (cycle wins over rate when both appear in a rule set) |
 | Knobs | `cycle_policy`, `rate_tolerance`, `balance_tolerance` via CLI and `CELLPY_CONNECTORS_*` env; unset = cellpy defaults |
 | Default | no `--reading-names` / no knobs → unchanged last-complete-cycle posts |

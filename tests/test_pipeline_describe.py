@@ -119,3 +119,9 @@ def test_skip_mode_has_nothing_to_write(tmp_path: Path) -> None:
     spec = CellpyTargetSpec(target=str(tmp_path / "cell.cellpy"), mode="skip")
     result = _run(Source([_raw(tmp_path, "a.csv")]), tmp_path, spec)
     assert result.error == "ProcessingError: Test 7: ingest mode skip with nothing to write."
+
+
+def test_process_result_is_still_exported_by_the_pipeline() -> None:
+    from cellpy_connectors.processing import pipeline, results
+
+    assert pipeline.ProcessResult is results.ProcessResult

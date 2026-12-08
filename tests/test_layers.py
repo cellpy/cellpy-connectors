@@ -2,7 +2,7 @@
 
 - ``cellpy_connectors.processing`` never imports ``cellpy_connectors.batbase``
   (or the old BatBase module paths);
-- no module imports a ``_``-prefixed name from another package module;
+- no module, and no test, imports a ``_``-prefixed name from a package module;
 - no module grows past the size limit;
 - the old import paths (deprecated in 0.3, #64) were removed in 0.4.0 (#75);
 - importing the BatBase connector or the processing layer does not import cellpy.
@@ -74,16 +74,26 @@ def test_processing_does_not_import_batbase() -> None:
     assert offenders == []
 
 
-def test_no_private_names_imported_across_modules() -> None:
-    offenders = [
-        f"{path.relative_to(PACKAGE)}:{node.lineno} imports {alias.name} from {node.module}"
-        for path in _modules()
+def _private_imports(paths: list[Path], root: Path) -> list[str]:
+    """``from cellpy_connectors… import _name`` in ``paths`` (``__version__`` excepted)."""
+    return [
+        f"{path.relative_to(root)}:{node.lineno} imports {alias.name} from {node.module}"
+        for path in paths
         for node in _imports(path)
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("cellpy_connectors")
         for alias in node.names
         if alias.name.startswith("_") and alias.name != "__version__"
     ]
-    assert offenders == []
+
+
+def test_no_private_names_imported_across_modules() -> None:
+    assert _private_imports(_modules(), PACKAGE) == []
+
+
+def test_no_test_imports_private_names_from_the_package() -> None:
+    """Tests use the public API (#87); patching an attribute with monkeypatch is not an import."""
+    tests = Path(__file__).resolve().parent
+    assert _private_imports(sorted(tests.glob("*.py")), tests) == []
 
 
 def test_no_module_is_too_long() -> None:

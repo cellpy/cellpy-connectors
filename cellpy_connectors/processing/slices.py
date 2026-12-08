@@ -9,6 +9,7 @@ cell-like slice (steps, summary, last raw row) per test.
 from __future__ import annotations
 
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -53,35 +54,44 @@ def match_compact_test_ids(
     readings_tests: dict[int, tuple[str, ...]],
     path_map: list[tuple[str, str]],
 ) -> dict[int, list[int]]:
-    """Map each BatBase ``exp_id`` to the compact ``test_id`` indices in ``raw_data_files``."""
-    by_resolved: dict[str, int] = {}
+    """Map each BatBase ``exp_id`` to the compact ``test_id`` indices in ``raw_data_files``.
+
+    A URI that maps to a raw file's full path (``path_map``) picks that file;
+    otherwise every raw file with the URI's basename matches.
+    """
+    by_path, by_name = _index_raw_files(raw_data_files or [])
+    matched: dict[int, list[int]] = {}
+    for exp_id, uris in readings_tests.items():
+        tids = [tid for uri in uris for tid in _match_uri(uri, by_path, by_name, path_map)]
+        matched[exp_id] = sorted(set(tids))
+    return matched
+
+
+def _index_raw_files(raw_data_files: list[Any]) -> tuple[dict[str, int], dict[str, list[int]]]:
+    """Each raw file's index by its normalised full path, and the indices for each basename."""
+    by_path: dict[str, int] = {}
     by_name: dict[str, list[int]] = {}
-    for idx, fid in enumerate(raw_data_files or []):
+    for idx, fid in enumerate(raw_data_files):
         full_name = getattr(fid, "full_name", None) or ""
         name = getattr(fid, "name", None) or full_name
         if full_name:
-            by_resolved[_norm_path_key(str(full_name))] = idx
+            by_path[_norm_path_key(str(full_name))] = idx
         base = Path(str(name).replace("\\", "/")).name
         if base:
             by_name.setdefault(base, []).append(idx)
+    return by_path, by_name
 
-    matched: dict[int, list[int]] = {}
-    for exp_id, uris in readings_tests.items():
-        tids: list[int] = []
-        for uri in uris:
-            found: int | None = None
-            try:
-                resolved = _norm_path_key(str(local_path(uri, path_map)))
-                found = by_resolved.get(resolved)
-            except ProcessingError:
-                found = None
-            if found is not None:
-                tids.append(found)
-                continue
-            candidates = by_name.get(_uri_basename(uri)) or []
-            tids.extend(candidates)
-        matched[exp_id] = sorted(set(tids))
-    return matched
+
+def _match_uri(
+    uri: str, by_path: dict[str, int], by_name: dict[str, list[int]], path_map: list[tuple[str, str]]
+) -> list[int]:
+    try:
+        found = by_path.get(_norm_path_key(str(local_path(uri, path_map))))
+    except ProcessingError:
+        found = None
+    if found is not None:
+        return [found]
+    return by_name.get(_uri_basename(uri)) or []
 
 
 def compact_ids_for_uris(
@@ -117,37 +127,37 @@ def _read_last_raw_by_test_id(
     out: dict[int, Any] = {}
     with zipfile.ZipFile(path) as archive, archive.open(V9_RAW_PARQUET) as handle:
         parquet = pq.ParquetFile(handle)
-        schema_names = list(parquet.schema_arrow.names)
-        if "test_id" not in schema_names:
-            groups = [
-                i
-                for i in range(parquet.metadata.num_row_groups)
-                if parquet.metadata.row_group(i).num_rows
-            ]
-            if groups and 0 in needed_tids:
-                table = parquet.read_row_group(groups[-1])
-                tail = table.slice(table.num_rows - 1).to_pandas()
-                out[0] = tail.reindex(columns=columns)
-            return out
-
-        read_cols = [c for c in ("test_id", "cycle_num", "potential", "current") if c in schema_names]
-        tid_col_idx = schema_names.index("test_id")
-        for g in range(parquet.metadata.num_row_groups):
-            rg = parquet.metadata.row_group(g)
-            if not rg.num_rows:
-                continue
-            stats = rg.column(tid_col_idx).statistics
-            if stats is not None and stats.has_min_max:
-                lo, hi = stats.min, stats.max
-                if not any(lo <= tid <= hi for tid in needed_tids):
-                    continue
-            df = parquet.read_row_group(g, columns=read_cols).to_pandas()
-            sub = df[df["test_id"].isin(needed_tids)]
-            if sub.empty:
-                continue
-            for tid, group in sub.groupby("test_id", sort=False):
+        names = list(parquet.schema_arrow.names)
+        if "test_id" not in names:
+            return _last_row_without_test_id(parquet, needed_tids, columns)
+        read_cols = [c for c in ("test_id", "cycle_num", "potential", "current") if c in names]
+        for g in _row_groups_with(parquet, names.index("test_id"), needed_tids):
+            frame = parquet.read_row_group(g, columns=read_cols).to_pandas()
+            wanted = frame[frame["test_id"].isin(needed_tids)]
+            for tid, group in wanted.groupby("test_id", sort=False):
                 out[int(tid)] = group.iloc[[-1]].reindex(columns=columns)
     return out
+
+
+def _last_row_without_test_id(parquet: Any, needed_tids: set[int], columns: list[str]) -> dict[int, Any]:  # noqa: ANN401 - a pyarrow ParquetFile
+    """A raw table without ``test_id`` is one test (0): the last row of its last non-empty row group."""
+    groups = [i for i in range(parquet.metadata.num_row_groups) if parquet.metadata.row_group(i).num_rows]
+    if not groups or 0 not in needed_tids:
+        return {}
+    table = parquet.read_row_group(groups[-1])
+    return {0: table.slice(table.num_rows - 1).to_pandas().reindex(columns=columns)}
+
+
+def _row_groups_with(parquet: Any, tid_column: int, needed_tids: set[int]) -> Iterator[int]:  # noqa: ANN401 - a pyarrow ParquetFile
+    """The non-empty row groups whose ``test_id`` statistics may hold a wanted id."""
+    for g in range(parquet.metadata.num_row_groups):
+        group = parquet.metadata.row_group(g)
+        if not group.num_rows:
+            continue
+        stats = group.column(tid_column).statistics
+        if stats is not None and stats.has_min_max and not any(stats.min <= t <= stats.max for t in needed_tids):
+            continue
+        yield g
 
 
 def default_open_built_slices(
@@ -165,27 +175,25 @@ def default_open_built_slices(
     last_raw_by_tid = _read_last_raw_by_test_id(path, needed_tids, columns)
     empty_raw = cell.data.raw.iloc[0:0]
 
-    steps = cell.data.steps
-    summary = cell.data.summary
     slices: dict[int, Any] = {}
     for exp_id, tids in exp_tids.items():
         if not tids:
             slices[exp_id] = None
             continue
-        has_ids = steps is not None and "test_id" in steps.columns
-        exp_steps = steps[steps["test_id"].isin(tids)] if has_ids else steps
-        if summary is not None and "test_id" in summary.columns:
-            exp_summary = summary[summary["test_id"].isin(tids)]
-        elif (
-            summary is not None
-            and exp_steps is not None
-            and "cycle_num" in exp_steps.columns
-            and "cycle_num" in summary.columns
-        ):
-            exp_cycles = set(exp_steps["cycle_num"].unique())
-            exp_summary = summary[summary["cycle_num"].isin(exp_cycles)]
-        else:
-            exp_summary = summary
-        exp_raw = last_raw_by_tid.get(max(tids), empty_raw)
-        slices[exp_id] = _CellSlice(cell, exp_steps, exp_summary, exp_raw)
+        exp_steps, exp_summary = _test_frames(cell.data.steps, cell.data.summary, tids)
+        slices[exp_id] = _CellSlice(cell, exp_steps, exp_summary, last_raw_by_tid.get(max(tids), empty_raw))
     return slices
+
+
+def _has(frame: FrameLike | None, column: str) -> bool:
+    return frame is not None and column in frame.columns
+
+
+def _test_frames(steps: Any, summary: Any, tids: list[int]) -> tuple[Any, Any]:  # noqa: ANN401 - cellpy frames, maybe None
+    """One test's steps and summary: by ``test_id``; a summary without it by the steps' cycles; else whole."""
+    exp_steps = steps[steps["test_id"].isin(tids)] if _has(steps, "test_id") else steps
+    if _has(summary, "test_id"):
+        return exp_steps, summary[summary["test_id"].isin(tids)]
+    if _has(summary, "cycle_num") and _has(exp_steps, "cycle_num"):
+        return exp_steps, summary[summary["cycle_num"].isin(set(exp_steps["cycle_num"].unique()))]
+    return exp_steps, summary

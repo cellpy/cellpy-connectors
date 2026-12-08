@@ -17,8 +17,8 @@ from typer.testing import CliRunner
 from cellpy_connectors import cli
 from cellpy_connectors.batbase import cli as batbase_cli
 from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from tests.batbase_fakes import FakeClient, FakeReading, _file, _row
 from tests.test_batbase_read import Cell, _summary
-from tests.test_batbase_results import FakeClient, FakeReading, _file, _row
 
 
 def _invoke(*args: str, env: dict[str, str] | None = None) -> Any:

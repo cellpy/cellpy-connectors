@@ -87,7 +87,7 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_streaming_ingest.py::test_append_of_recorded_files_rewrites_nothing_new | no | | append no-op path | #20 | cellpy returns [] → existing copied through |
 | tests/test_streaming_ingest.py::test_open_built_reads_only_the_last_raw_row | no | | _default_open_built | #20 | one raw row, same readings as a full load |
 | tests/test_streaming_ingest.py::test_read_opens_a_built_cell_without_raw_rows | no | | read _default_load_cellpy | #20 | load_raw=False for v9 |
-| tests/test_batbase_results.py::test_streamed_build_failure_keeps_the_old_file | no | | process_test streamed write | #20 | fake build; no partial left, no post |
+| tests/test_batbase_streaming.py::test_streamed_build_failure_keeps_the_old_file | no | | process_test streamed write | #20 | fake build; no partial left, no post |
 
 **Columns**
 
@@ -115,3 +115,17 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_reading_rules.py::test_name_list_refuses_rated_names_cellpy_never_rates | no | | batbase.reading_names.parse_reading_name_list | #79 | ocv_c4 / dc_resistance_1c refused |
 | tests/test_layers.py::test_old_import_paths_are_gone | yes | | package layout | #75 | the 8 old import paths raise ModuleNotFoundError |
 | tests/test_layers.py::test_old_mcp_module_no_longer_runs | no | | package layout | #75 | python -m cellpy_connectors.batbase_mcp fails |
+| tests/test_slices.py::test_last_raw_row_per_wanted_test_across_row_groups | yes | | processing.slices._read_last_raw_by_test_id | #87 | v9-shaped zip built with pyarrow; companions' OCV comes from this row |
+| tests/test_slices.py::test_slices_by_test_id | yes | | processing.slices.default_open_built_slices | #87 | fake cell + real raw.parquet |
+| tests/test_layers.py::test_no_test_imports_private_names_from_the_package | no | | test hygiene | #87 | tests use the public API |
+
+## Real-fixture tests (#79, #87)
+
+The six `Test13311` tests in `tests/test_reading_names.py` need
+`LGV_JP3_SK05A30027/pec01/Test13311.csv(.zip)` from the private
+`cellpy/cellpy-pec-fixtures` repository. **Decision (#87): they run locally
+only and skip in CI**, so CI needs no secret. To run them, extract the zip to
+`/tmp/pec-fixtures/Test13311.csv` (or place it at
+`~/cellpy-pec-fixtures/LGV_JP3_SK05A30027/pec01/Test13311.csv`). Revisit with
+a read-only token as a repository secret if the rated-readings path changes
+often.

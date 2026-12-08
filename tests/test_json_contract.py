@@ -29,7 +29,7 @@ from cellpy_connectors.processing.ingest import CellpyTargetSpec
 from cellpy_connectors.processing.pipeline import ProcessSettings
 from cellpy_connectors.processing.settings import ProcessingSettings
 from cellpy_connectors.processing.soc import add_soc_columns
-from tests.test_batbase_results import (
+from tests.batbase_fakes import (
     FakeClient,
     FakeReading,
     FakeStreaming,

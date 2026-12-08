@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,21 +21,20 @@ pytest.importorskip("cellpy.utils.readings")
 import pandas as pd  # noqa: E402
 from cellpy.utils.readings import checkup_readings  # noqa: E402
 
-from cellpy_connectors.batbase.formats import FilesRowsLayout  # noqa: E402
-from cellpy_connectors.batbase_results import (  # noqa: E402
-    CellpyTargetSpec,
-    MemoryPolicy,
-    read_cellpy,
-    readings_payload,
-)
+from cellpy_connectors.batbase.formats import FilesRowsLayout, readings_payload  # noqa: E402
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource  # noqa: E402
+from cellpy_connectors.processing.backend import DefaultCellpyBackend  # noqa: E402
 from cellpy_connectors.processing.files import default_open_built  # noqa: E402
+from cellpy_connectors.processing.ingest import CellpyTargetSpec  # noqa: E402
+from cellpy_connectors.processing.memory import MemoryPolicy  # noqa: E402
+from cellpy_connectors.processing.pipeline import ProcessSettings, process_test  # noqa: E402
 from cellpy_connectors.processing.read import (  # noqa: E402
     ReadInput,
     ReadRequest,
     _default_load_cellpy,
+    read_cellpy,
 )
 from cellpy_connectors.processing.soc import reanchor_supported  # noqa: E402
-from tests._process import process_test  # noqa: E402
 
 PEC_DIR = Path(__file__).parent / "data" / "pec_multiple_tests"
 NAMES = ("Test25195.csv", "Test25205.csv", "Test25209.csv")
@@ -67,14 +67,18 @@ def _in_memory_campaign(paths, **get_kwargs):
     return cell
 
 
-def _process(raws, target, spec_kwargs, **kwargs):
+def _process(raws, target, spec_kwargs, *, dry_run=False, memory=None):
     client = Client(raws[0])
-    result = process_test(
-        client,
-        25195,
+    settings = ProcessSettings.from_env(
         path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
-        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", **spec_kwargs),
-        **kwargs,
+        dry_run=dry_run,
+    )
+    result = process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(),
+        25195,
+        target=CellpyTargetSpec(target=f"smb://processed/{target.name}", **spec_kwargs),
+        settings=settings if memory is None else replace(settings, memory=memory),
     )
     return result, client
 
@@ -148,7 +152,12 @@ def test_dry_run_rebuild_leaves_the_target_alone(raws, tmp_path):
     target = tmp_path / "processed" / "cell.cellpy"
     target.parent.mkdir()
     target.write_bytes(b"old")
-    result, client = _process(raws, target, {"mode": "rebuild", "manifest_uris": _uris(raws)}, dry_run=True)
+    result, client = _process(
+        raws,
+        target,
+        {"mode": "rebuild", "manifest_uris": _uris(raws)},
+        dry_run=True,
+    )
 
     assert result.ok, result.error
     assert result.readings == readings_payload(25195, checkup_readings(_in_memory_campaign(raws)))
@@ -195,11 +204,7 @@ def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_pa
         25205: (uris[1],),
         25209: (uris[2],),
     }
-    result, client = _process(
-        raws,
-        target,
-        {"mode": "create", "manifest_uris": uris, "readings_tests": readings_tests},
-    )
+    result, client = _process(raws, target, {"mode": "create", "manifest_uris": uris, "readings_tests": readings_tests})
     assert result.ok, result.error
     assert result.cellpy.written is True
     assert [c.test_id for c in result.companion_results] == [25205, 25209]
@@ -238,11 +243,16 @@ def test_readings_tests_slices_each_test_to_match_standalone_cellpy(raws, tmp_pa
 def test_big_single_file_streams_to_the_same_cell_as_get(raws, tmp_path, memory):
     target = tmp_path / "processed" / "cell.cellpy"
     result = process_test(
-        Client(raws[0]),
+        BatBaseProcessingSource(Client(raws[0])),
+        DefaultCellpyBackend(),
         25195,
-        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
-        cellpy_target=f"smb://processed/{target.name}",
-        memory=memory,
+        target=CellpyTargetSpec(target=f"smb://processed/{target.name}"),
+        settings=replace(
+            ProcessSettings.from_env(
+                path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+            ),
+            memory=memory,
+        ),
     )
 
     assert result.ok, result.error
@@ -323,11 +333,14 @@ def test_create_adds_soc_columns_and_leaves_the_rest(raws, tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = process_test(
-            client,
+            BatBaseProcessingSource(client),
+            DefaultCellpyBackend(),
             25195,
-            path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
-            cellpy_target=CellpyTargetSpec(
+            target=CellpyTargetSpec(
                 target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)
+            ),
+            settings=ProcessSettings.from_env(
+                path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
             ),
         )
     messages = [str(w.message) for w in caught]
@@ -374,10 +387,13 @@ def test_soc_off_leaves_the_summary_without_soc(raws, tmp_path, monkeypatch):
     monkeypatch.setenv("CELLPY_CONNECTORS_SOC", "off")
     target = tmp_path / "processed" / "cell.cellpy"
     result = process_test(
-        CommercialClient(raws[0]),
+        BatBaseProcessingSource(CommercialClient(raws[0])),
+        DefaultCellpyBackend(),
         25195,
-        path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
-        cellpy_target=CellpyTargetSpec(target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)),
+        target=CellpyTargetSpec(target=f"smb://processed/{target.name}", mode="create", manifest_uris=_uris(raws)),
+        settings=ProcessSettings.from_env(
+            path_map=[("smb://raw", str(raws[0].parent)), ("smb://processed", str(target.parent))],
+        ),
     )
 
     assert result.ok, result.error

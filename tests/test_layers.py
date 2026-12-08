@@ -1,10 +1,11 @@
-"""Package layout rules (#45): processing is connector-neutral, old paths still work.
+"""Package layout rules (#45): processing is connector-neutral, nothing uses the old paths.
 
 - ``cellpy_connectors.processing`` never imports ``cellpy_connectors.batbase``
   (or the old BatBase module paths);
 - no module imports a ``_``-prefixed name from another package module;
 - no module grows past the size limit;
-- the old import paths still resolve every name they list;
+- no module imports an old import path (they are deprecated, #64; see
+  ``tests/test_old_import_paths.py``);
 - importing the BatBase connector or the processing layer does not import cellpy.
 
 The import checks read the source (AST), so lazy imports inside functions count too.
@@ -13,12 +14,9 @@ The import checks read the source (AST), so lazy imports inside functions count 
 from __future__ import annotations
 
 import ast
-import importlib
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "cellpy_connectors"
 MAX_LINES = 620
@@ -33,18 +31,14 @@ BATBASE_MODULES = (
     "cellpy_connectors.reading_names",
 )
 
-#: Old import paths kept as re-export modules.
-OLD_PATHS = (
-    "cellpy_connectors.batbase",
-    "cellpy_connectors.batbase_results",
-    "cellpy_connectors.batbase_source",
-    "cellpy_connectors.batbase_cli",
-    "cellpy_connectors.reading_names",
-    "cellpy_connectors.batbase_mcp",
-    "cellpy_connectors.batbase_mcp.server",
-    "cellpy_connectors.batbase_mcp.session",
-    "cellpy_connectors.batbase_mcp.tools",
-    "cellpy_connectors.batbase_mcp.__main__",
+#: The deprecated old import paths (#45, #64), and the files that hold them.
+OLD_PATHS = BATBASE_MODULES[1:]
+OLD_PATH_FILES = (
+    PACKAGE / "batbase_results.py",
+    PACKAGE / "batbase_source.py",
+    PACKAGE / "batbase_cli.py",
+    PACKAGE / "reading_names.py",
+    *sorted((PACKAGE / "batbase_mcp").glob("*.py")),
 )
 
 
@@ -97,19 +91,16 @@ def test_no_module_is_too_long() -> None:
     assert {name: n for name, n in sizes.items() if n > MAX_LINES} == {}
 
 
-@pytest.mark.parametrize("name", OLD_PATHS)
-def test_old_import_paths_still_resolve(name: str) -> None:
-    module = importlib.import_module(name)
-    for attr in getattr(module, "__all__", ()):
-        assert hasattr(module, attr), f"{name}.{attr}"
-
-
-def test_old_results_path_keeps_meta_for_the_batbase_repo() -> None:
-    # The BatBase repo's .issueflows/00-tools/cellpy_reference_check.py imports it.
-    from cellpy_connectors.batbase_results import _meta
-    from cellpy_connectors.processing.read import meta_json
-
-    assert _meta is meta_json
+def test_no_module_imports_an_old_path() -> None:
+    offenders = [
+        f"{path.relative_to(PACKAGE)}:{node.lineno} imports {module}"
+        for path in _modules()
+        if path not in OLD_PATH_FILES
+        for node in _imports(path)
+        for module in _imported_modules(node)
+        if any(module == m or module.startswith(m + ".") for m in OLD_PATHS)
+    ]
+    assert offenders == []
 
 
 def test_batbase_and_processing_import_without_cellpy() -> None:
@@ -117,7 +108,7 @@ def test_batbase_and_processing_import_without_cellpy() -> None:
     modules += [
         f"cellpy_connectors.processing.{p.stem}" for p in (PACKAGE / "processing").glob("*.py") if p.stem != "__init__"
     ]
-    modules += ["cellpy_connectors.batbase.processing", "cellpy_connectors.batbase_results"]
+    modules += ["cellpy_connectors.batbase.processing"]
     code = (
         "import importlib, sys\n"
         f"for name in {modules!r}:\n"

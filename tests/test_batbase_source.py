@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from cellpy_connectors.batbase_source import (
+from cellpy_connectors.batbase.source import (
     JOURNAL_ENDPOINT,
     TAG_ENDPOINT,
     BatBaseMetadataSource,

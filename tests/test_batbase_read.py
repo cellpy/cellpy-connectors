@@ -12,40 +12,9 @@ from typer.testing import CliRunner
 from cellpy_connectors import cli
 from cellpy_connectors.batbase import BatBaseAuthError
 from cellpy_connectors.batbase import cli as batbase_cli
-from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
-from cellpy_connectors.batbase_results import (
-    META_KEYS,
-    load_files_map,
-    parse_cycles,
-    parse_series,
-)
-from cellpy_connectors.processing.read import ReadInput, ReadRequest
-from cellpy_connectors.processing.read import read_cellpy as _pipeline_read
-
-
-def read_cellpy(path, *, layout="columns", load=None, raw_uris=(), path_map=None, uri, test_id, **options):
-    """The read API with one keyword per option, for these tests (#62 moved the options into
-    `ReadInput` / `ReadRequest`). ``layout="rows"`` reads with BatBase's `FilesRowsLayout`, and the
-    result's ``as_dict()`` is then the ``--files`` row JSON."""
-    item = ReadInput(path, uri, test_id, tuple(raw_uris))
-    request = ReadRequest(path_map=path_map or [], **options)
-    loader = {} if load is None else {"load": load}  # None: the real cellpy loader
-    if layout != "rows":
-        return _pipeline_read(item, request, **loader)
-    return _RowsView(_pipeline_read(item, request, layout=FilesRowsLayout(), **loader))
-
-
-class _RowsView:
-    """A `ReadResult` whose ``as_dict()`` is ``files_row_json``."""
-
-    def __init__(self, result):
-        self._result = result
-
-    def __getattr__(self, name):
-        return getattr(self._result, name)
-
-    def as_dict(self):
-        return files_row_json(self._result)
+from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json, load_files_map
+from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
+from cellpy_connectors.processing.read_options import META_KEYS, parse_cycles, parse_series
 
 
 class Frame:
@@ -109,15 +78,15 @@ def _summary():
 
 def _read(path: Path, cell, **kwargs):
     return read_cellpy(
-        path,
-        uri=kwargs.pop("uri", "file://example.cellpy"),
-        test_id=kwargs.pop("test_id", None),
-        what=kwargs.pop("what", "summary"),
-        series=kwargs.pop("series", None),
-        columns=kwargs.pop("columns", None),
-        cycles=kwargs.pop("cycles", None),
-        retention_ref=kwargs.pop("retention_ref", None),
-        max_rows=kwargs.pop("max_rows", 10000),
+        ReadInput(path, uri=kwargs.pop("uri", "file://example.cellpy"), test_id=kwargs.pop("test_id", None)),
+        ReadRequest(
+            what=kwargs.pop("what", "summary"),
+            series=kwargs.pop("series", None),
+            columns=kwargs.pop("columns", None),
+            cycles=kwargs.pop("cycles", None),
+            retention_ref=kwargs.pop("retention_ref", None),
+            max_rows=kwargs.pop("max_rows", 10000),
+        ),
         load=lambda _path: cell,
     )
 
@@ -216,27 +185,13 @@ def test_missing_and_unreadable_files_fail_their_own_line(tmp_path):
         raise ValueError("not a cellpy file")
 
     gone = read_cellpy(
-        missing,
-        uri=str(missing),
-        test_id=None,
-        what="summary",
-        series=None,
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=10,
+        ReadInput(missing, uri=str(missing), test_id=None),
+        ReadRequest(what="summary", max_rows=10),
         load=load,
     )
     unreadable = read_cellpy(
-        bad,
-        uri=str(bad),
-        test_id=None,
-        what="summary",
-        series=None,
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=10,
+        ReadInput(bad, uri=str(bad), test_id=None),
+        ReadRequest(what="summary", max_rows=10),
         load=load,
     )
     assert gone.ok is False and "FileNotFoundError" in gone.error
@@ -423,16 +378,15 @@ def test_cli_read_usage_errors_exit_2(args, message):
 
 def _rows(path: Path, cell, **kwargs):
     return read_cellpy(
-        path,
-        uri=str(path),
-        test_id=kwargs.pop("test_id", 25195),
-        what=kwargs.pop("what", "summary"),
-        series=None,
-        columns=kwargs.pop("columns", None),
-        cycles=kwargs.pop("cycles", None),
-        retention_ref=kwargs.pop("retention_ref", None),
-        max_rows=kwargs.pop("max_rows", None),
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=kwargs.pop("test_id", 25195)),
+        ReadRequest(
+            what=kwargs.pop("what", "summary"),
+            columns=kwargs.pop("columns", None),
+            cycles=kwargs.pop("cycles", None),
+            retention_ref=kwargs.pop("retention_ref", None),
+            max_rows=kwargs.pop("max_rows", None),
+        ),
+        layout=FilesRowsLayout(),
         load=lambda _path: cell,
     )
 
@@ -440,7 +394,7 @@ def _rows(path: Path, cell, **kwargs):
 def test_files_layout_is_row_oriented_and_puts_cycle_first(tmp_path):
     path = tmp_path / "a.cellpy"
     path.write_bytes(b"not-a-zip")
-    payload = _rows(path, Cell(_summary()), columns=("discharge_capacity", "cycle")).as_dict()
+    payload = files_row_json(_rows(path, Cell(_summary()), columns=("discharge_capacity", "cycle")))
 
     assert payload["ok"] is True
     assert payload["error"] is None
@@ -452,7 +406,7 @@ def test_files_layout_is_row_oriented_and_puts_cycle_first(tmp_path):
     assert payload["mtime"].endswith("Z")
     assert "data" not in payload
 
-    defaults = _rows(path, Cell(_summary())).as_dict()
+    defaults = files_row_json(_rows(path, Cell(_summary())))
     assert defaults["columns"] == [
         "cycle",
         "discharge_capacity",
@@ -468,24 +422,24 @@ def test_files_layout_is_row_oriented_and_puts_cycle_first(tmp_path):
 def test_files_layout_retention_cycles_and_no_default_row_cap(tmp_path):
     path = tmp_path / "a.cellpy"
     path.write_bytes(b"x")
-    chosen = _rows(
+    chosen = files_row_json(_rows(
         path,
         Cell(_summary()),
         columns=("capacity_retention",),
         retention_ref=3,
-    ).as_dict()
+    ))
     assert chosen["rows"][0] == [pytest.approx(10 / 8 * 100)]
 
     missing = _rows(path, Cell(_summary()), columns=("capacity_retention",), retention_ref=9)
     assert missing.ok
-    assert missing.as_dict()["rows"] == [[None], [None], [None], [None]]
+    assert files_row_json(missing)["rows"] == [[None], [None], [None], [None]]
     assert any("retention reference" in warning for warning in missing.warnings)
 
     zero = _rows(path, Cell(_summary()), columns=("capacity_retention",), retention_ref=5)
-    assert zero.as_dict()["rows"] == [[None], [None], [None], [None]]
+    assert files_row_json(zero)["rows"] == [[None], [None], [None], [None]]
     assert any("retention reference" in warning for warning in zero.warnings)
 
-    filtered = _rows(path, Cell(_summary()), cycles=parse_cycles("2-3,5")).as_dict()
+    filtered = files_row_json(_rows(path, Cell(_summary()), cycles=parse_cycles("2-3,5")))
     assert [row[0] for row in filtered["rows"]] == [2, 3, 5]
 
     wide = Frame(
@@ -496,8 +450,8 @@ def test_files_layout_retention_cycles_and_no_default_row_cap(tmp_path):
     )
     uncapped = _rows(path, Cell(wide), columns=("cycle",))
     assert uncapped.rows == 10001
-    assert "truncated" not in uncapped.as_dict()
-    capped = _rows(path, Cell(_summary()), columns=("cycle",), max_rows=2).as_dict()
+    assert "truncated" not in files_row_json(uncapped)
+    capped = files_row_json(_rows(path, Cell(_summary()), columns=("cycle",), max_rows=2))
     assert capped["rows"] == [[1], [2]]
     assert capped["truncated"] is True
 
@@ -505,53 +459,46 @@ def test_files_layout_retention_cycles_and_no_default_row_cap(tmp_path):
 def test_files_layout_warnings_steps_meta_and_bad_files(tmp_path):
     path = tmp_path / "a.cellpy"
     path.write_bytes(b"x")
-    missing_name = _rows(path, Cell(_summary()), columns=("date_time", "not_a_column")).as_dict()
+    missing_name = files_row_json(_rows(path, Cell(_summary()), columns=("date_time", "not_a_column")))
     assert missing_name["ok"] is True
     assert missing_name["columns"] == ["date_time", "not_a_column"]
     assert missing_name["rows"][0][0] == "2026-01-01T00:00:00"
     assert missing_name["rows"][0][1] is None
     assert any("not_a_column" in warning for warning in missing_name["warnings"])
 
-    light = _rows(path, Cell(_summary(), mass=0), columns=("discharge_capacity_gravimetric",)).as_dict()
+    light = files_row_json(_rows(path, Cell(_summary(), mass=0), columns=("discharge_capacity_gravimetric",)))
     assert light["rows"] == [[None], [None], [None], [None]]
     assert "no active mass: *_gravimetric is null" in light["warnings"]
 
     steps = Frame({"voltage": [3.0, 3.1], "cycle": [1, 2]})
-    step_payload = _rows(path, Cell(steps=steps), what="steps").as_dict()
+    step_payload = files_row_json(_rows(path, Cell(steps=steps), what="steps"))
     assert step_payload["columns"] == ["cycle", "voltage"]
     assert step_payload["rows"] == [[1, 3.0], [2, 3.1]]
 
-    meta = _rows(path, Cell(_summary()), what="meta").as_dict()
+    meta = files_row_json(_rows(path, Cell(_summary()), what="meta"))
     assert meta["columns"] == [] and meta["rows"] == []
     assert set(meta["meta"]) == set(META_KEYS)
 
     infinite = Frame({"cycle_index": [1], "discharge_capacity_absolute": [float("inf")]})
-    assert _rows(path, Cell(infinite), columns=("discharge_capacity",)).as_dict()["rows"] == [[None]]
+    assert files_row_json(_rows(path, Cell(infinite), columns=("discharge_capacity",)))["rows"] == [[None]]
 
     def explode(cell_path: Path):
         raise ValueError("not a cellpy file")
 
     bad = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=4,
-        what="summary",
-        series=None,
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=4),
+        ReadRequest(what="summary"),
+        layout=FilesRowsLayout(),
         load=explode,
     )
     assert bad.ok is False
-    assert bad.as_dict()["error"] == "ValueError: not a cellpy file"
-    assert bad.as_dict()["mtime"].endswith("Z")
-    assert "columns" not in bad.as_dict()
+    assert files_row_json(bad)["error"] == "ValueError: not a cellpy file"
+    assert files_row_json(bad)["mtime"].endswith("Z")
+    assert "columns" not in files_row_json(bad)
 
 
 def test_load_files_map_keeps_order_and_rejects_a_bad_document(tmp_path):
-    from cellpy_connectors.batbase_results import FilesTarget
+    from cellpy_connectors.batbase.formats import FilesTarget
 
     spec = tmp_path / "files.json"
     spec.write_text('{"20": "b.cellpy", "3": "a.cellpy"}', encoding="utf-8")
@@ -699,7 +646,10 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     # One file is enough to compare summary columns; the folder is the fixture the issue names.
     raw = sources[0]
     target = tmp_path / "out.cellpy"
-    from tests._process import process_test
+    from cellpy_connectors.batbase.processing import BatBaseProcessingSource
+    from cellpy_connectors.processing.backend import DefaultCellpyBackend
+    from cellpy_connectors.processing.ingest import CellpyTargetSpec
+    from cellpy_connectors.processing.pipeline import process_test
 
     class Client:
         def get(self, endpoint, **params):
@@ -708,20 +658,18 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
         def post(self, endpoint, payload):
             return {"created": len(payload["readings"]), "updated": 0, "readings": []}
 
-    result = process_test(Client(), 25195, path_map=[], cellpy_target=str(target))
+    result = process_test(
+        BatBaseProcessingSource(Client()),
+        DefaultCellpyBackend(),
+        25195,
+        target=CellpyTargetSpec(target=str(target)),
+    )
     if not result.ok:
         pytest.skip(f"cellpy could not process the pec fixture: {result.error}")
     assert target.is_file()
     read = read_cellpy(
-        target,
-        uri=str(target),
-        test_id=25195,
-        what="summary",
-        series=("cycle", "discharge_capacity", "coulombic_efficiency"),
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=10000,
+        ReadInput(target, uri=str(target), test_id=25195),
+        ReadRequest(what="summary", series=("cycle", "discharge_capacity", "coulombic_efficiency"), max_rows=10000),
     )
     assert read.ok, read.error
     loaded = cellpy.get(str(target))
@@ -737,19 +685,12 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
         nan_ok=True,
     )
     rows = read_cellpy(
-        target,
-        uri=str(target),
-        test_id=25195,
-        what="summary",
-        series=None,
-        columns=("cycle", "discharge_capacity", "coulombic_efficiency"),
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(target, uri=str(target), test_id=25195),
+        ReadRequest(what="summary", columns=("cycle", "discharge_capacity", "coulombic_efficiency")),
+        layout=FilesRowsLayout(),
     )
     assert rows.ok, rows.error
-    payload = rows.as_dict()
+    payload = files_row_json(rows)
     discharge_at = payload["columns"].index("discharge_capacity")
     efficiency_at = payload["columns"].index("coulombic_efficiency")
     assert [row[discharge_at] for row in payload["rows"]] == pytest.approx(
@@ -780,49 +721,26 @@ def test_files_raw_uris_slices_summary_to_one_test(tmp_path):
     cell = Cell(summary)
     cell.data.raw_data_files = [FileId("TestA.csv"), FileId("TestB.csv")]
     whole = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=10,
-        what="summary",
-        series=None,
-        columns=("cycle", "discharge_capacity"),
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=10),
+        ReadRequest(what="summary", columns=("cycle", "discharge_capacity")),
+        layout=FilesRowsLayout(),
         load=lambda _p: cell,
     )
-    assert whole.ok and len(whole.as_dict()["rows"]) == 4
+    assert whole.ok and len(files_row_json(whole)["rows"]) == 4
     sliced = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=10,
-        what="summary",
-        series=None,
-        columns=("cycle", "discharge_capacity"),
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=10, raw_uris=("smb://raw/TestB.csv",)),
+        ReadRequest(what="summary", columns=("cycle", "discharge_capacity")),
+        layout=FilesRowsLayout(),
         load=lambda _p: cell,
-        raw_uris=("smb://raw/TestB.csv",),
     )
     assert sliced.ok, sliced.error
-    payload = sliced.as_dict()
+    payload = files_row_json(sliced)
     assert payload["rows"] == [[1, 20.0], [2, 19.0]]
     missing = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=10,
-        what="summary",
-        series=None,
-        columns=None,
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=10, raw_uris=("smb://raw/gone.csv",)),
+        ReadRequest(what="summary"),
+        layout=FilesRowsLayout(),
         load=lambda _p: cell,
-        raw_uris=("smb://raw/gone.csv",),
     )
     assert missing.ok is False
     assert "none of its raw files matched" in missing.error
@@ -843,18 +761,10 @@ def test_files_raw_uris_requires_test_id_column(tmp_path):
     cell = Cell(summary)
     cell.data.raw_data_files = [FileId("TestA.csv"), FileId("TestB.csv")]
     result = read_cellpy(
-        path,
-        uri=str(path),
-        test_id=10,
-        what="summary",
-        series=None,
-        columns=("cycle", "discharge_capacity"),
-        cycles=None,
-        retention_ref=None,
-        max_rows=None,
-        layout="rows",
+        ReadInput(path, uri=str(path), test_id=10, raw_uris=("smb://raw/TestB.csv",)),
+        ReadRequest(what="summary", columns=("cycle", "discharge_capacity")),
+        layout=FilesRowsLayout(),
         load=lambda _p: cell,
-        raw_uris=("smb://raw/TestB.csv",),
     )
     assert result.ok is False
     assert "no test_id column" in result.error
@@ -872,7 +782,7 @@ def test_cli_files_passes_raw_uris(monkeypatch, tmp_path):
 
     def fake_read(item, request, **kwargs):
         seen.update(raw_uris=item.raw_uris, test_id=item.test_id, path=item.path)
-        from cellpy_connectors.batbase_results import ReadResult
+        from cellpy_connectors.processing.read import ReadResult
 
         return ReadResult(
             ok=True,

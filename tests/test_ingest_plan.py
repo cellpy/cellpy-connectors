@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from cellpy_connectors.batbase_results import (
-    ProcessingError,
-    plan_ingest,
-    stamps_match,
-)
+from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.ingest import plan_ingest, stamps_match
 
 
 def _s(uri: str, size: int = 10, mtime: float = 1.0) -> dict:

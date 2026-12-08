@@ -420,8 +420,11 @@ That gives `cellpy connectors configure mylims` and `cellpy connectors mylims â€
 
 `processing` never imports a connector (a test checks this), so another
 connector can build its pipeline from it. The old module paths
-(`batbase_results`, `batbase_source`, `reading_names`, `batbase_mcp`) still
-import; new code uses the paths above (#45).
+(`batbase_results`, `batbase_source`, `batbase_cli`, `reading_names`,
+`batbase_mcp`) still import, but they are deprecated: importing one raises a
+`DeprecationWarning` that names its new path, and they are removed in 0.4.0
+(#45, #64). `python -m cellpy_connectors.batbase_mcp` still runs until then;
+use `batbase-mcp` or `python -m cellpy_connectors.batbase.mcp`.
 
 ### Processing tests from another connector
 

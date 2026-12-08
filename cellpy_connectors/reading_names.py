@@ -1,11 +1,12 @@
 """Old import path; the code moved to `cellpy_connectors.processing.readings` and `cellpy_connectors.batbase.reading_names` (#45).
 
-Kept so existing imports keep working. New code imports from the new
-modules.
+Deprecated (#64): importing it warns, and it is removed in 0.4.0. New code
+imports from the new modules.
 """
 
 from __future__ import annotations
 
+from cellpy_connectors._deprecated import warn_moved
 from cellpy_connectors.batbase.reading_names import (
     RULE_KEYS,
     ReadingNames,
@@ -26,6 +27,8 @@ from cellpy_connectors.processing.readings import (
     extract_checkup_readings,
     split_rated_name,
 )
+
+warn_moved("cellpy_connectors.reading_names", "cellpy_connectors.processing.readings and cellpy_connectors.batbase.reading_names")
 
 __all__ = [
     "BALANCE_TOLERANCE_ENV_VAR",

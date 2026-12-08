@@ -15,16 +15,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from cellpy_connectors.batbase_results import (
-    CellMetadata,
-    CellpyTargetSpec,
-    apply_cell_meta,
-    cell_metadata,
-    parse_path_map,
-    stamp_meta_document,
-)
-from cellpy_connectors.processing.files import default_stamp
-from tests._process import process_test
+from cellpy_connectors.batbase.metadata import cell_metadata
+from cellpy_connectors.batbase.processing import BatBaseProcessingSource
+from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from cellpy_connectors.processing.cellmeta import CellMetadata, apply_cell_meta
+from cellpy_connectors.processing.files import default_stamp, stamp_meta_document
+from cellpy_connectors.processing.ingest import CellpyTargetSpec
+from cellpy_connectors.processing.paths import parse_path_map
+from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
 
 PEC_HEADER_SOURCE = Path(__file__).parent / "data" / "pec_multiple_tests" / "Test25209.csv"
 COMMERCIAL_KWARGS = {"cycle_mode": "full_cell", "nominal_capacity": "64.0 Ah", "nom_cap_specifics": "absolute"}
@@ -273,7 +271,13 @@ def test_single_file_load_gets_metadata(tmp_path):
         calls.append((paths, loader, kwargs))
         return cell
 
-    result = process_test(FakeClient(_with_files(_commercial(), "Test13310.csv")), 1, path_map=path_map, dry_run=True, load=load, extract=lambda c: [])
+    result = process_test(
+        BatBaseProcessingSource(FakeClient(_with_files(_commercial(), "Test13310.csv"))),
+        DefaultCellpyBackend(load=load),
+        1,
+        extract=lambda c: [],
+        settings=ProcessSettings.from_env(path_map=path_map, dry_run=True),
+    )
     assert result.ok, result.error
     assert calls == [([tmp_path / "Test13310.csv"], "pec_csv", COMMERCIAL_KWARGS)]
     assert cell.data.meta_common.cell_name == "LGV JP3_SK05A30027"
@@ -297,7 +301,6 @@ def test_streamed_create_and_append_get_metadata_and_stamp(tmp_path):
 
     hooks = dict(
         load=lambda *a, **k: pytest.fail("in-memory load"),
-        extract=lambda c: [],
         build=build,
         append=append,
         open_built=lambda path: "cell",
@@ -305,11 +308,31 @@ def test_streamed_create_and_append_get_metadata_and_stamp(tmp_path):
     )
     client = FakeClient(_with_files(_commercial(), names[0]))
     create = CellpyTargetSpec(target=str(tmp_path / "out.cellpy"), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names[:2]))
-    assert process_test(client, 1, path_map=path_map, cellpy_target=create, **hooks).ok
+    assert process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(**hooks),
+        1,
+        target=create,
+        extract=lambda c: [],
+        settings=ProcessSettings.from_env(path_map=path_map),
+    ).ok
     add = CellpyTargetSpec(target=str(tmp_path / "out2.cellpy"), mode="append", existing=str(existing), delta_uris=(f"smb://raw/{names[2]}",))
-    assert process_test(client, 1, path_map=path_map, cellpy_target=add, **hooks).ok
+    assert process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(**hooks),
+        1,
+        target=add,
+        extract=lambda c: [],
+        settings=ProcessSettings.from_env(path_map=path_map),
+    ).ok
     continuation = _with_files(_commercial(), *names[:2])
-    assert process_test(FakeClient(continuation), 1, path_map=path_map, dry_run=True, **hooks).ok
+    assert process_test(
+        BatBaseProcessingSource(FakeClient(continuation)),
+        DefaultCellpyBackend(**hooks),
+        1,
+        extract=lambda c: [],
+        settings=ProcessSettings.from_env(path_map=path_map, dry_run=True),
+    ).ok
 
     assert builds == [("campaign", COMMERCIAL_KWARGS), ("continuation", COMMERCIAL_KWARGS)]
     assert appends == [COMMERCIAL_KWARGS]
@@ -321,13 +344,11 @@ def test_no_metadata_keeps_the_old_calls(tmp_path):
     path_map = _raws(tmp_path, "a.csv")
     row = _with_files({"id": 1}, "a.csv")
     result = process_test(
-        FakeClient(row),
+        BatBaseProcessingSource(FakeClient(row)),
+        DefaultCellpyBackend(load=lambda paths, loader: "cell", stamp=lambda *a, **kw: pytest.fail("nothing to stamp")),
         1,
-        path_map=path_map,
-        dry_run=True,
-        load=lambda paths, loader: "cell",
         extract=lambda c: [],
-        stamp=lambda *a, **kw: pytest.fail("nothing to stamp"),
+        settings=ProcessSettings.from_env(path_map=path_map, dry_run=True),
     )
     assert result.ok, result.error
 
@@ -384,7 +405,14 @@ def _process_real(tmp_path, row, names, spec=None):
     target = tmp_path / "SK05A30027.cellpy"
     spec = spec or CellpyTargetSpec(target=str(target))
     client = FakeClient(_with_files(row, names[0]))
-    result = process_test(client, 1, path_map=parse_path_map(f"smb://raw={folder}"), cellpy_target=spec, extract=lambda c: [])
+    result = process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(),
+        1,
+        target=spec,
+        extract=lambda c: [],
+        settings=ProcessSettings.from_env(path_map=parse_path_map(f"smb://raw={folder}")),
+    )
     assert result.ok, result.error
     return target
 

@@ -25,8 +25,10 @@ from typing import Any
 
 import pytest
 
-from cellpy_connectors.batbase_results import CellpyTargetSpec
-from tests._process import add_soc_columns
+from cellpy_connectors.processing.ingest import CellpyTargetSpec
+from cellpy_connectors.processing.pipeline import ProcessSettings
+from cellpy_connectors.processing.settings import ProcessingSettings
+from cellpy_connectors.processing.soc import add_soc_columns
 from tests.test_batbase_results import (
     FakeClient,
     FakeReading,
@@ -68,10 +70,10 @@ def _written_target_with_anchors(tmp: Path, mp: pytest.MonkeyPatch) -> list[dict
     result = _process(
         tmp,
         FakeClient({7: _commercial_row(raw)}),
-        cellpy_target=str(tmp / "out.cellpy"),
         load=lambda paths, loader, **kwargs: "cell",
         save=_save_bytes(b"cellpy"),
         add_soc_cell=lambda cell, nominal: {"anchors": 3},
+        target=CellpyTargetSpec(target=str(tmp / "out.cellpy")),
     )
     return [result.as_dict()]
 
@@ -83,10 +85,10 @@ def _dry_run_target(tmp: Path, mp: pytest.MonkeyPatch) -> list[dict]:
     result = _process(
         tmp,
         FakeClient({7: _commercial_row(raw)}),
-        cellpy_target=str(tmp / "out.cellpy"),
-        dry_run=True,
         load=lambda paths, loader, **kwargs: "cell",
         add_soc_cell=lambda cell, nominal: None,
+        target=CellpyTargetSpec(target=str(tmp / "out.cellpy")),
+        settings=ProcessSettings.from_env(dry_run=True),
     )
     return [result.as_dict()]
 
@@ -101,19 +103,19 @@ def _streamed_with_companion(tmp: Path, mp: pytest.MonkeyPatch) -> list[dict]:
         tmp,
         FakeClient({10: _row(_file("smb://raw/Test1.csv"))}),
         test_id=10,
-        path_map=[("smb://raw", str(tmp))],
-        cellpy_target=CellpyTargetSpec(
-            target=str(tmp / "cell.cellpy"),
-            mode="create",
-            manifest_uris=("smb://raw/Test1.csv", "smb://raw/Test2.csv"),
-            readings_tests={10: ("smb://raw/Test1.csv",), 11: ("smb://raw/Test2.csv",)},
-        ),
         load=lambda paths, loader: pytest.fail("in-memory load"),
         build=streaming.build,
         append=streaming.append,
         open_built_slices=lambda path, readings_tests, path_map: {10: "slice-10", 11: "slice-11"},
         extract=lambda cell: readings[cell],
         stamp=lambda path, meta, **kw: None,
+        target=CellpyTargetSpec(
+            target=str(tmp / "cell.cellpy"),
+            mode="create",
+            manifest_uris=("smb://raw/Test1.csv", "smb://raw/Test2.csv"),
+            readings_tests={10: ("smb://raw/Test1.csv",), 11: ("smb://raw/Test2.csv",)},
+        ),
+        settings=ProcessSettings.from_env(path_map=[("smb://raw", str(tmp))]),
     )
     return [item.as_dict() for item in (result, *result.companion_results)]
 
@@ -132,7 +134,7 @@ def _soc(env: dict[str, str], *, supported: bool = True, add: Callable[..., Any]
             mp.setenv(name, value)
         mp.setattr(f"{SOC_MODULE}.reanchor_supported", lambda: supported)
         get_kwargs = kwargs.pop("get_kwargs", NOMINAL)
-        return [add_soc_columns("cell", get_kwargs, add or (lambda target, kw: None), **kwargs).as_dict()]
+        return [add_soc_columns("cell", get_kwargs, add or (lambda target, kw: None), soc=ProcessingSettings.from_env().soc, **kwargs).as_dict()]
 
     return scenario
 

@@ -1,7 +1,7 @@
 # Epic #92: Clear the last complexity and coverage hotspots (after the 9.3 re-score)
 
 Anchor: https://github.com/cellpy/cellpy-connectors/issues/92
-Status: confirmed
+Status: complete
 
 ## Goal
 
@@ -74,3 +74,17 @@ The remaining C functions and low-MI modules sit in the code every `process` and
 - Model: deep
 - Depends on: none
 - yolo: yes — `read_contract.txt` pins the full `read` JSON; the move keeps every public name.
+
+### Issue: Raise the last modules below 97% coverage (cli, client, reading_names, readings, MCP entry)
+
+- Published: #104
+- Spec: Stage 2 review finding: six modules with logic were below the epic's 97% coverage goal (the seeding re-score listed only modules below 95%). Tests for their error and edge paths; the unused `_default_extract` removed; the `python -m` guard marked `pragma: no cover`.
+- Goal: each of the six modules at ≥ 97%.
+- Model: deep
+- Depends on: none
+- yolo: no — created by the review (no label), run on the non-yolo lane with merge.
+
+## Outcome
+
+Complete on `main` 5d9b49a: no function at radon C (4 at the start), no module with MI below 40, coverage ≥ 97% in every module with logic (total 99%), `noqa: ANN401` 7. PRs #99–#103 and #105. Run record: `.issueflows/03-solved-issues/auto_status_2026-12-08_epic92.md`.
+

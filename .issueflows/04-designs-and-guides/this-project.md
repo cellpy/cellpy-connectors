@@ -64,7 +64,7 @@ Live `cellpy connectors …` tests skip unless a cellpy with `CellpyCLIGroup`
 ## Release & version bump
 
 - **Static version (uv):** `[project] version` lives in `pyproject.toml`
-  (currently `0.3.0`). Bump with `uv version --bump <level>` before the
+  (currently `0.4.0`). Bump with `uv version --bump <level>` before the
   release commit. `cellpy_connectors.__version__` (and the MCP package's)
   read it from the installed metadata, so there is nothing else to edit (#42).
 - **HISTORY.md** records user-facing changes; GitHub Release notes copy from it.

@@ -110,52 +110,72 @@ def list_page(
     into BatBase ``page`` offsets and pull only the overlapping API pages.
     """
     size = clamp_page_size(page_size)
-    page = max(1, int(page))
-    api_page_size = max(1, int(api_page_size))
-    start = (page - 1) * size
-    api_page = start // api_page_size + 1
-    skip = start % api_page_size
-    collected: list[Any] = []
-    total_count: int | None = None
-    more_after = False
-
-    while len(collected) < size:
-        try:
-            rows, meta = _page(client.get(endpoint, page=api_page, **filters))
-        except ConnectorError as exc:
-            # DRF PageNumberPagination 404s on pages past the end ("Invalid page").
-            # Only swallow when we already moved past BatBase API page 1 (or have
-            # rows); a 404 on API page 1 is a real failure even if logical page>1
-            # still maps there via skip (page_size < BATBASE_API_PAGE_SIZE).
-            if exc.status_code == 404 and (collected or api_page > 1):
-                more_after = False
-                break
-            raise
-        if total_count is None and meta.get("count") is not None:
-            try:
-                total_count = int(meta["count"])
-            except (TypeError, ValueError):
-                total_count = None
-        if skip:
-            rows = rows[skip:]
-            skip = 0
-        if not rows:
-            more_after = False
-            break
-        need = size - len(collected)
-        collected.extend(rows[:need])
-        leftover = len(rows) > need
-        api_next = bool(meta.get("next"))
-        more_after = leftover or api_next
-        if leftover or not api_next:
-            break
-        api_page += 1
-
+    start, api_page, skip = _window(page, size, api_page_size)
+    collected, total_count, more_after = _collect(client, endpoint, filters, size, api_page, skip)
     if total_count is not None:
         has_next = start + len(collected) < total_count
     else:
         has_next = len(collected) == size and more_after
     return collected, {"count": total_count, "next": has_next}
+
+
+def _window(page: int, size: int, api_page_size: int) -> tuple[int, int, int]:
+    """The first row of logical ``page``, and the BatBase API page and offset it starts at."""
+    start = (max(1, int(page)) - 1) * size
+    api_size = max(1, int(api_page_size))
+    return start, start // api_size + 1, start % api_size
+
+
+def _collect(
+    client: SupportsGet, endpoint: str, filters: dict[str, Any], size: int, api_page: int, skip: int
+) -> tuple[list[Any], int | None, bool]:
+    """Up to ``size`` rows from ``api_page`` on (after ``skip``): rows, BatBase's count, and whether more follow."""
+    collected: list[Any] = []
+    total_count: int | None = None
+    more_after = False
+    while len(collected) < size:
+        fetched = _fetch(client, endpoint, filters, api_page, past_end_ok=bool(collected) or api_page > 1)
+        if fetched is None:
+            return collected, total_count, False
+        rows, meta = fetched
+        if total_count is None:
+            total_count = _api_count(meta)
+        rows = rows[skip:]
+        skip = 0
+        if not rows:
+            return collected, total_count, False
+        need = size - len(collected)
+        collected.extend(rows[:need])
+        more_after = len(rows) > need or bool(meta.get("next"))
+        if len(rows) > need or not meta.get("next"):
+            break
+        api_page += 1
+    return collected, total_count, more_after
+
+
+def _fetch(
+    client: SupportsGet, endpoint: str, filters: dict[str, Any], api_page: int, *, past_end_ok: bool
+) -> tuple[list[Any], dict[str, Any]] | None:
+    """One BatBase API page; ``None`` for a 404 past the end when that is allowed.
+
+    DRF PageNumberPagination 404s on pages past the end ("Invalid page"). That is
+    swallowed only once rows were collected or we moved past API page 1: a 404 on
+    API page 1 is a real failure, even when a logical page > 1 still maps there.
+    """
+    try:
+        return _page(client.get(endpoint, page=api_page, **filters))
+    except ConnectorError as exc:
+        if exc.status_code == 404 and past_end_ok:
+            return None
+        raise
+
+
+def _api_count(meta: dict[str, Any]) -> int | None:
+    """BatBase's total ``count`` as an int, or ``None`` when missing or not a number."""
+    try:
+        return int(meta["count"]) if meta.get("count") is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _public_error_message(exc: BaseException) -> str:

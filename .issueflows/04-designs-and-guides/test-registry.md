@@ -135,3 +135,6 @@ often.
 | tests/test_batbase_source_mapping.py::test_tag_name_without_a_project_resolves_ids_and_dedupes_rows | yes | | BatBaseMetadataSource._rows_for_tag | #86 | exact BatBase API calls per tag strategy |
 | tests/test_batbase_source_mapping.py::test_cell_name_falls_back_to_test_name_or_device_name | no | | BatBaseMetadataSource._rows_for_cell_name | #86 | label first, fallback only without a label hit |
 | tests/test_batbase_source_mapping.py::test_each_file_entry | yes | | journal_row_files | #86 | FileRef keywords cellpy receives |
+| tests/test_batbase_formats.py::test_targets_errors | yes | | batbase.worker_input.parse_cellpy_targets | #84 | every --cellpy-targets message the worker can get, word for word |
+| tests/test_batbase_formats.py::test_files_map_errors | yes | | batbase.worker_input.load_files_map | #84 | every --files message, word for word |
+| tests/test_batbase_formats.py::test_test_id_keys_are_ascii_digits_in_both_maps | no | | batbase.worker_input._test_id | #84 | one key rule for both maps |

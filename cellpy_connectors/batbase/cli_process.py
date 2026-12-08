@@ -95,7 +95,7 @@ def _reading_names(option: str | None) -> ReadingNames | None:
 
 
 def _targets(option: str | None, test_ids: list[int]) -> dict[int, CellpyTargetSpec]:
-    from cellpy_connectors.batbase.formats import parse_cellpy_targets, read_targets_text
+    from cellpy_connectors.batbase.worker_input import parse_cellpy_targets, read_targets_text
 
     if option is None:
         return {}

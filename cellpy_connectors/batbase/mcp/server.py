@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from cellpy_connectors.batbase.mcp import tools
+
+if TYPE_CHECKING:  # pragma: no cover
+    from mcp.server import MCPServer
 
 __all__ = ["INSTRUCTIONS", "build_server"]
 
@@ -17,7 +22,7 @@ BatBase laboratory metadata (read-only).
 """
 
 
-def build_server():
+def build_server() -> MCPServer:
     """Return an ``MCPServer`` with every User MCP v0 tool registered."""
     from mcp.server import MCPServer
 

@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from cellpy_connectors.batbase.source import batbase_cycle_mode, clean_text
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.processing.cellmeta import CellMetadata
 
 #: The ``external_links`` key for a BatBase experiment id on a cell.
@@ -36,7 +37,7 @@ _NOM_CAP_SPECIFICS = {
 }
 
 
-def _positive(value: Any) -> float | None:
+def _positive(value: JsonValue) -> float | None:
     if value is None or value == "" or isinstance(value, bool):
         return None
     try:
@@ -112,7 +113,7 @@ def _lab_cell_kwargs(row: dict[str, Any], basis: dict[str, Any], nominal: tuple[
     return get_kwargs
 
 
-def _apply_cellpy_meta(extra: Any, get_kwargs: dict[str, Any], meta: dict[str, Any]) -> str | None:
+def _apply_cellpy_meta(extra: JsonValue, get_kwargs: dict[str, Any], meta: dict[str, Any]) -> str | None:
     """Let BatBase's ``cellpy_meta`` win key by key; return its ``id`` (the external id)."""
     external_id: str | None = None
     if not isinstance(extra, dict):

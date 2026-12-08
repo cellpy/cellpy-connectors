@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
 
 from mcp.server.mcpserver import Context
@@ -12,8 +12,13 @@ from cellpy_connectors.batbase.mcp.common import READ_ONLY, entity_id, list_page
 from cellpy_connectors.batbase.mcp.session import PAGE_SIZE_MAX, SUMMARY_MAX_ROWS
 from cellpy_connectors.errors import ConnectorError
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mcp.server import MCPServer
 
-def register_data_tools(server) -> None:
+    from cellpy_connectors.batbase.client import BatBaseClient
+
+
+def register_data_tools(server: MCPServer) -> None:
     """Register ``bb_list_readings``, ``bb_list_files``, ``bb_cellpy_status``, ``bb_summary_preview``, in this order."""
     _add_bb_list_readings(server)
     _add_bb_list_files(server)
@@ -21,7 +26,7 @@ def register_data_tools(server) -> None:
     _add_bb_summary_preview(server)
 
 
-def _add_bb_list_readings(server) -> None:
+def _add_bb_list_readings(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_list_readings(
         ctx: Context,
@@ -33,7 +38,7 @@ def _add_bb_list_readings(server) -> None:
     ) -> dict[str, Any]:
         """Check-up / observation readings."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
             if experiment is not None:
                 filters["experiment"] = experiment
@@ -65,12 +70,12 @@ def _add_bb_list_readings(server) -> None:
         )
 
 
-def _add_bb_list_files(server) -> None:
+def _add_bb_list_files(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_list_files(ctx: Context, experiment: int) -> dict[str, Any]:
         """File pointers for one experiment (URIs only — no bytes)."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             items, meta = list_page(
                 client,
                 "test-data-file",
@@ -97,7 +102,7 @@ def _add_bb_list_files(server) -> None:
         return run_tool("bb_list_files", ctx, {"experiment": experiment}, call)
 
 
-def _add_bb_cellpy_status(server) -> None:
+def _add_bb_cellpy_status(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_cellpy_status(
         ctx: Context,
@@ -106,7 +111,7 @@ def _add_bb_cellpy_status(server) -> None:
     ) -> dict[str, Any]:
         """Whether a cellpy file pointer exists and the latest ProcessingRun outcome."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             if experiment is None and cell is None:
                 return {"error": "Pass experiment and/or cell."}
             files: list[Any] = []
@@ -171,7 +176,7 @@ def _add_bb_cellpy_status(server) -> None:
         )
 
 
-def _add_bb_summary_preview(server) -> None:
+def _add_bb_summary_preview(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_summary_preview(
         ctx: Context,
@@ -186,7 +191,7 @@ def _add_bb_summary_preview(server) -> None:
         Never loads raw cycler series into this process. ``max_rows`` ≤ 50.
         """
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             rows_cap = min(max(1, int(max_rows)), SUMMARY_MAX_ROWS)
             params: dict[str, Any] = {}
             if columns:

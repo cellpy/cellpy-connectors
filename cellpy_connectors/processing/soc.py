@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cellpy_connectors.processing.cellpy_types import CellLike, FrameLike, SupportsAddSoc
+
 SOC_ENV_VAR = "CELLPY_CONNECTORS_SOC"
 #: ``rpt`` (default), ``deep_discharge``, ``full_charge`` or ``off``: where cellpy resets the
 #: coulomb count (``add_soc(reanchor=...)``, jepegit/cellpy#1276).
@@ -147,7 +149,7 @@ def reanchor_kwargs(settings: ReanchorSettings) -> dict[str, Any]:
 REANCHOR_OFFSET_COLUMN = "ah_balance_reanchor_offset"
 
 
-def _reanchor_count(cell, kwargs: dict[str, Any]) -> dict[str, Any] | None:
+def _reanchor_count(cell: CellLike, kwargs: dict[str, Any]) -> dict[str, Any] | None:
     """``{"anchors": n}`` from the summary's re-anchor offset column, if there is one.
 
     Without ``reanchor`` in ``kwargs`` the column is dropped: a cellpy 2.2.0
@@ -162,12 +164,12 @@ def _reanchor_count(cell, kwargs: dict[str, Any]) -> dict[str, Any] | None:
     return {"anchors": int(summary[REANCHOR_OFFSET_COLUMN].notna().sum())}
 
 
-def default_add_soc_cell(cell, nominal: dict[str, Any]) -> dict[str, Any] | None:
+def default_add_soc_cell(cell: SupportsAddSoc, nominal: dict[str, Any]) -> dict[str, Any] | None:
     cell.add_soc(**nominal)
     return _reanchor_count(cell, nominal)
 
 
-def _summary_parquet_bytes(frame) -> bytes:
+def _summary_parquet_bytes(frame: FrameLike) -> bytes:
     """``summary.parquet`` bytes the way cellpy's v9 writer makes them."""
     import io
 
@@ -257,7 +259,7 @@ class SocReport:
 
 
 def add_soc_columns(
-    target: Any,
+    target: object,
     get_kwargs: dict[str, Any],
     add: Callable[[Any, dict[str, Any]], dict[str, Any] | None],
     *,

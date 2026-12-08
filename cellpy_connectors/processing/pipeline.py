@@ -47,9 +47,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.errors import ConnectorAuthError, ProcessingError
 from cellpy_connectors.processing.backend import CellpyBackend
 from cellpy_connectors.processing.cellmeta import CellMetadata, apply_cell_meta
+from cellpy_connectors.processing.cellpy_types import CellLike, ReadingLike
 from cellpy_connectors.processing.files import (
     CellpyWriteInfo,
     ensure_inside,
@@ -109,9 +111,9 @@ class ProcessingSource(Protocol):
 
     def describe_test(self, test_id: int) -> TestJob: ...
 
-    def readings_payload(self, test_id: int, readings: Sequence[Any]) -> list[dict[str, Any]]: ...
+    def readings_payload(self, test_id: int, readings: Sequence[ReadingLike]) -> list[dict[str, Any]]: ...
 
-    def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> Any: ...
+    def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> JsonValue: ...
 
 
 @dataclass(frozen=True)
@@ -423,7 +425,9 @@ def _streamed_readings(run: _Run, loader: str, built: Path) -> None:
             result.companion_results.append(_companion(run, loader, exp_id, exp_uris, slices.get(exp_id)))
 
 
-def _companion(run: _Run, loader: str, exp_id: int, exp_uris: tuple[str, ...], piece: Any) -> ProcessResult:
+def _companion(
+    run: _Run, loader: str, exp_id: int, exp_uris: tuple[str, ...], piece: CellLike | None
+) -> ProcessResult:
     """One other test in a cell-level file; its failure is its own."""
     comp = ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader)
     if exp_uris and piece is None:

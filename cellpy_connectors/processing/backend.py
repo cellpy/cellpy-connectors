@@ -43,16 +43,36 @@ class CellpyBackend(Protocol):
     - ``run_isolated(fn, *args, **kwargs)``: run a big build in a child process.
     """
 
-    load: Callable[..., Any]
-    save: Callable[[Any, Path], None]
-    build: Callable[..., None]
-    append: Callable[..., list[str]]
-    open_built: Callable[[Path], Any]
-    open_built_slices: Callable[[Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]]
-    stamp: Callable[..., None]
-    add_soc_cell: Callable[[Any, dict[str, Any]], dict[str, Any] | None]
-    add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None]
-    run_isolated: Callable[..., Any]
+    # Read-only: a backend is configured once (e.g. the frozen `DefaultCellpyBackend`).
+    @property
+    def load(self) -> Callable[..., Any]: ...
+
+    @property
+    def save(self) -> Callable[[Any, Path], None]: ...
+
+    @property
+    def build(self) -> Callable[..., None]: ...
+
+    @property
+    def append(self) -> Callable[..., list[str]]: ...
+
+    @property
+    def open_built(self) -> Callable[[Path], Any]: ...
+
+    @property
+    def open_built_slices(self) -> Callable[[Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]]: ...
+
+    @property
+    def stamp(self) -> Callable[..., None]: ...
+
+    @property
+    def add_soc_cell(self) -> Callable[[Any, dict[str, Any]], dict[str, Any] | None]: ...
+
+    @property
+    def add_soc_file(self) -> Callable[[Path, dict[str, Any]], dict[str, Any] | None]: ...
+
+    @property
+    def run_isolated(self) -> Callable[..., Any]: ...
 
 
 @dataclass(frozen=True)

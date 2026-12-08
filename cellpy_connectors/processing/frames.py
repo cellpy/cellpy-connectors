@@ -5,8 +5,13 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from cellpy_connectors.processing.cellpy_types import FrameLike
 
-def is_missing(value: Any) -> bool:
+#: A value as it goes into JSON.
+JsonScalar = str | int | float | bool | None
+
+
+def is_missing(value: object) -> bool:
     if value is None:
         return True
     try:
@@ -16,7 +21,7 @@ def is_missing(value: Any) -> bool:
         return False
 
 
-def json_scalar(value: Any) -> Any:
+def json_scalar(value: Any) -> JsonScalar:  # noqa: ANN401 - any pandas / numpy / Python scalar
     if is_missing(value):
         return None
     if isinstance(value, bool):
@@ -42,15 +47,15 @@ def json_scalar(value: Any) -> Any:
     return number
 
 
-def has_column(frame, name: str) -> bool:
+def has_column(frame: FrameLike | None, name: str) -> bool:
     return name in list(getattr(frame, "columns", []))
 
 
-def column_values(frame, name: str) -> list[Any]:
+def column_values(frame: FrameLike, name: str) -> list[JsonScalar]:
     return [json_scalar(value) for value in frame[name]]
 
 
-def _cycle_column(frame, what: str) -> str | None:
+def _cycle_column(frame: FrameLike, what: str) -> str | None:
     """Name of the cycle column in ``frame``, if any.
 
     cellpy v9 summaries store 1-based cycles in ``cycle_num`` and use a 0-based
@@ -64,7 +69,7 @@ def _cycle_column(frame, what: str) -> str | None:
     return None
 
 
-def cycle_numbers(frame, what: str) -> list[Any]:
+def cycle_numbers(frame: FrameLike, what: str) -> list[JsonScalar]:
     name = _cycle_column(frame, what)
     if name is not None:
         return column_values(frame, name)
@@ -74,12 +79,12 @@ def cycle_numbers(frame, what: str) -> list[Any]:
     return [json_scalar(value) for value in index]
 
 
-def cycle_source(frame, what: str) -> str:
+def cycle_source(frame: FrameLike, what: str) -> str:
     """Reported ``source`` for the cycle series (actual column, or index fallback)."""
     return _cycle_column(frame, what) or "index"
 
 
-def cell_unit(cell, kind: str) -> str | None:
+def cell_unit(cell: object, kind: str) -> str | None:
     units = getattr(cell, "cellpy_units", None)
     if units is None:
         return None
@@ -95,7 +100,7 @@ def cell_unit(cell, kind: str) -> str | None:
     return None
 
 
-def positive_attr(cell, *names: str) -> bool:
+def positive_attr(cell: object, *names: str) -> bool:
     data = getattr(cell, "data", None)
     for obj in (cell, data):
         if obj is None:

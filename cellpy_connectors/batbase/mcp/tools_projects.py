@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import Context
 
@@ -16,8 +16,13 @@ from cellpy_connectors.batbase.mcp.common import (
     run_tool,
 )
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mcp.server import MCPServer
 
-def register_project_tools(server) -> None:
+    from cellpy_connectors.batbase.client import BatBaseClient
+
+
+def register_project_tools(server: MCPServer) -> None:
     """Register ``bb_whoami``, ``bb_list_projects``, ``bb_find_cells``, ``bb_get_cell``, in this order."""
     _add_bb_whoami(server)
     _add_bb_list_projects(server)
@@ -25,12 +30,12 @@ def register_project_tools(server) -> None:
     _add_bb_get_cell(server)
 
 
-def _add_bb_whoami(server) -> None:
+def _add_bb_whoami(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_whoami(ctx: Context) -> dict[str, Any]:
         """Confirm the Bearer / credentials work; return host + project membership summary."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             base = client.whoami()
             projects, meta = list_page(client, "project", page=1, page_size=20)
             return {
@@ -43,7 +48,7 @@ def _add_bb_whoami(server) -> None:
         return run_tool("bb_whoami", ctx, {}, call)
 
 
-def _add_bb_list_projects(server) -> None:
+def _add_bb_list_projects(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_list_projects(
         ctx: Context,
@@ -53,7 +58,7 @@ def _add_bb_list_projects(server) -> None:
     ) -> dict[str, Any]:
         """List projects the token user may see."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
             if search:
                 filters["search"] = search
@@ -66,7 +71,7 @@ def _add_bb_list_projects(server) -> None:
         return run_tool("bb_list_projects", ctx, {"search": search, "page": page}, call)
 
 
-def _add_bb_find_cells(server) -> None:
+def _add_bb_find_cells(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_find_cells(
         ctx: Context,
@@ -77,7 +82,7 @@ def _add_bb_find_cells(server) -> None:
     ) -> dict[str, Any]:
         """Find cells by search / project (page_size capped at 50)."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
             if q:
                 filters["search"] = q
@@ -99,12 +104,12 @@ def _add_bb_find_cells(server) -> None:
         return run_tool("bb_find_cells", ctx, {"q": q, "project": project, "page": page}, call)
 
 
-def _add_bb_get_cell(server) -> None:
+def _add_bb_get_cell(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_get_cell(ctx: Context, id: int) -> dict[str, Any]:
         """Cell metadata by id (404 from BatBase if outside membership)."""
 
-        def call(client):
+        def call(client: BatBaseClient) -> dict[str, Any]:
             row = client.get(f"cell/{id}")
             return {
                 "id": entity_id(row),

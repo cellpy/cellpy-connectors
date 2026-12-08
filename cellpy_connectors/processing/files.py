@@ -19,10 +19,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.cellmeta import IDENTITY_META_KEYS
+from cellpy_connectors.processing.cellpy_types import CellLike, SupportsSave
 
 
 def _utc_stamp(timestamp: float) -> str:
@@ -89,7 +91,7 @@ def ensure_inside(target: Path, root: Path) -> Path:
     return resolved
 
 
-def write_cellpy(cell, target: Path, save: Callable[[Any, Path], None]) -> None:
+def write_cellpy(cell: object, target: Path, save: Callable[[Any, Path], None]) -> None:
     """Write ``cell`` via a same-folder partial file, then replace ``target``.
 
     On failure the partial file is removed and an existing target is left as it was.
@@ -104,18 +106,18 @@ def write_cellpy(cell, target: Path, save: Callable[[Any, Path], None]) -> None:
         raise
 
 
-def default_save(cell, path: Path) -> None:
+def default_save(cell: SupportsSave, path: Path) -> None:
     cell.save(path, overwrite=True)
 
 
-def default_load(paths: list[Path], loader: str, **get_kwargs):
+def default_load(paths: list[Path], loader: str, **get_kwargs: Any) -> CellLike:
     import cellpy
 
     target = [str(p) for p in paths]
     return cellpy.get(target if len(target) > 1 else target[0], instrument=loader, **get_kwargs)
 
 
-def _streaming():
+def _streaming() -> ModuleType:
     try:
         from cellpy.readers import streaming
     except ImportError as exc:  # pragma: no cover - depends on the installed cellpy
@@ -135,13 +137,13 @@ def streaming_chunks() -> bool:
     return "chunk_rows" in inspect.signature(streaming.build_cellpy_file).parameters
 
 
-def default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs) -> None:
+def default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs: Any) -> None:
     _streaming().build_cellpy_file(
         [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader, **get_kwargs
     )
 
 
-def default_append(existing: Path, paths: list[Path], loader: str, out: Path, **get_kwargs) -> list[str]:
+def default_append(existing: Path, paths: list[Path], loader: str, out: Path, **get_kwargs: Any) -> list[str]:
     return _streaming().append_to_cellpy_file(
         existing, [str(p) for p in paths], mode="campaign", out=out, instrument=loader, **get_kwargs
     )
@@ -237,7 +239,7 @@ def default_stamp(
         raise
 
 
-def default_open_built(path: Path):
+def default_open_built(path: Path) -> CellLike:
     """Open a streamed ``.cellpy`` for readings: steps, summary and the last raw row.
 
     ``checkup_readings`` takes the OCV from the last raw row, so that row is

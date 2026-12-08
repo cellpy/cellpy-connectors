@@ -18,8 +18,8 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
+from cellpy_connectors.client import JsonValue
 from cellpy_connectors.processing.readings import RULE_KEYS, ReadingNamesError, ReadingRule, split_rated_name
 
 __all__ = [
@@ -86,7 +86,7 @@ def parse_reading_names_json(text: str) -> ReadingNames:
     return ReadingNames(by_test=by_test)
 
 
-def _rules(rules: Any, *, where: str) -> tuple[ReadingRule, ...]:
+def _rules(rules: JsonValue, *, where: str) -> tuple[ReadingRule, ...]:
     if not isinstance(rules, list):
         raise ReadingNamesError(f"{where}: rules must be a list")
     return tuple(ReadingRule.from_mapping(rule, where=f"{where} rule {n}") for n, rule in enumerate(rules, start=1))

@@ -28,7 +28,7 @@ Examples:
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -36,7 +36,7 @@ import requests
 from pydantic import SecretStr
 
 from cellpy_connectors.batbase.settings import BatBaseSettings
-from cellpy_connectors.client import ApiClientBase, SupportsRequest
+from cellpy_connectors.client import ApiClientBase, JsonValue, SupportsRequest
 from cellpy_connectors.credentials import CredentialField, resolve_secret
 from cellpy_connectors.errors import (
     ConnectorAuthError,
@@ -153,7 +153,7 @@ class BatBaseClient(ApiClientBase):
         access_token: str | None = None,
         timeout: float = 10.0,
         session: SupportsRequest | None = None,
-        clock=time.monotonic,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(resolve_base_url(base_url), timeout=timeout, session=session)
         self._static_token = access_token or BatBaseSettings.from_env().token
@@ -251,7 +251,7 @@ class BatBaseClient(ApiClientBase):
         return super().raise_for_status(response, method, url)
 
     # -- read passthrough -------------------------------------------------
-    def get(self, endpoint: str, **params: Any) -> Any:
+    def get(self, endpoint: str, **params: Any) -> JsonValue:
         """GET one API endpoint and return the decoded JSON.
 
         ``endpoint`` is a resource under ``api/`` (``"test-cellpy-tag"``,
@@ -266,7 +266,7 @@ class BatBaseClient(ApiClientBase):
         except ValueError as exc:
             raise ConnectorError(f"Non-JSON response from {response.url}") from exc
 
-    def post(self, endpoint: str, payload: Any) -> Any:
+    def post(self, endpoint: str, payload: JsonValue) -> JsonValue:
         """POST JSON to one API endpoint and return the decoded JSON.
 
         Needs a token with the ``write`` scope (``scope="read write"``). Not

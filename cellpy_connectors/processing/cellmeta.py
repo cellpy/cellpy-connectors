@@ -37,7 +37,7 @@ class CellMetadata:
 
 
 def apply_cell_meta(
-    cell,
+    cell: object,
     meta: dict[str, Any],
     *,
     external_id: str | None = None,

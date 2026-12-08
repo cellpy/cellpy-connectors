@@ -11,6 +11,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from cellpy_connectors.processing.cellpy_types import HasExternalLinks
+
 logger = logging.getLogger(__name__)
 
 
@@ -72,7 +74,7 @@ def _place(data: object, holders: list[Any], key: str, value: object) -> None:
         provenance[key] = value
 
 
-def _link_cell(data: Any, source: str, external_id: str) -> None:  # noqa: ANN401 - cellpy's Data object
+def _link_cell(data: HasExternalLinks, source: str, external_id: str) -> None:
     """``data.external_links[source]`` as cellpy's ``ExternalLink``; best effort, logged when it fails."""
     try:
         from cellpy.readers.metadata_sources.contract import ExternalLink

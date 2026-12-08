@@ -12,18 +12,18 @@ import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import unquote, urlparse
 
 from cellpy_connectors.errors import ProcessingError
-from cellpy_connectors.processing.cellpy_types import FrameLike
+from cellpy_connectors.processing.cellpy_types import FrameLike, ParquetFileLike
 from cellpy_connectors.processing.paths import local_path
 
 
 class _CellSlice:
     """Lightweight per-experiment view over a loaded multi-test ``CellpyCell``."""
 
-    def __init__(self, parent: Any, steps: FrameLike, summary: FrameLike, raw: FrameLike) -> None:  # noqa: ANN401 - the loaded CellpyCell (untyped)
+    def __init__(self, parent: Any, steps: FrameLike | None, summary: FrameLike | None, raw: FrameLike) -> None:  # noqa: ANN401 - the loaded CellpyCell (untyped)
         self._parent = parent
         self.data = SimpleNamespace(
             steps=steps,
@@ -139,7 +139,7 @@ def _read_last_raw_by_test_id(
     return out
 
 
-def _last_row_without_test_id(parquet: Any, needed_tids: set[int], columns: list[str]) -> dict[int, Any]:  # noqa: ANN401 - a pyarrow ParquetFile
+def _last_row_without_test_id(parquet: ParquetFileLike, needed_tids: set[int], columns: list[str]) -> dict[int, Any]:
     """A raw table without ``test_id`` is one test (0): the last row of its last non-empty row group."""
     groups = [i for i in range(parquet.metadata.num_row_groups) if parquet.metadata.row_group(i).num_rows]
     if not groups or 0 not in needed_tids:
@@ -148,7 +148,7 @@ def _last_row_without_test_id(parquet: Any, needed_tids: set[int], columns: list
     return {0: table.slice(table.num_rows - 1).to_pandas().reindex(columns=columns)}
 
 
-def _row_groups_with(parquet: Any, tid_column: int, needed_tids: set[int]) -> Iterator[int]:  # noqa: ANN401 - a pyarrow ParquetFile
+def _row_groups_with(parquet: ParquetFileLike, tid_column: int, needed_tids: set[int]) -> Iterator[int]:
     """The non-empty row groups whose ``test_id`` statistics may hold a wanted id."""
     for g in range(parquet.metadata.num_row_groups):
         group = parquet.metadata.row_group(g)
@@ -185,11 +185,13 @@ def default_open_built_slices(
     return slices
 
 
-def _has(frame: FrameLike | None, column: str) -> bool:
+def _has(frame: FrameLike | None, column: str) -> TypeGuard[FrameLike]:
     return frame is not None and column in frame.columns
 
 
-def _test_frames(steps: Any, summary: Any, tids: list[int]) -> tuple[Any, Any]:  # noqa: ANN401 - cellpy frames, maybe None
+def _test_frames(
+    steps: FrameLike | None, summary: FrameLike | None, tids: list[int]
+) -> tuple[FrameLike | None, FrameLike | None]:
     """One test's steps and summary: by ``test_id``; a summary without it by the steps' cycles; else whole."""
     exp_steps = steps[steps["test_id"].isin(tids)] if _has(steps, "test_id") else steps
     if _has(summary, "test_id"):

@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-08
+
+A quality release: no function above radon complexity B, no module with a
+maintainability index below 40, and every module with logic at 97% line
+coverage or more (99% in total). CLI commands, options, messages and JSON
+output are unchanged, apart from one clearer error below. Moved names stay
+importable from their old modules.
+
+* **`--files` keys**: a key that is not plain ASCII digits (e.g. `"²"`) now
+  gets the usual "is not an integer test id" message instead of a Python error;
+  `--files` and `--cellpy-targets` share one key rule (#84).
+* **`processing.read.default_load_cellpy`** is public (was
+  `_default_load_cellpy`), like `processing.files.default_open_built` (#87).
+* **New modules, old imports kept**: BatBase worker input in
+  `batbase.worker_input` (from `batbase.formats`, #84); `ProcessResult` in
+  `processing.results` (from `processing.pipeline`, #96); the `read` column
+  layout and its helpers in `processing.read_layout` (from `processing.read`,
+  #97).
+* **Simplified and tested branch by branch**: MCP paging (#93), the metadata
+  mapping and `meta.json` stamping (#85), the BatBase metadata source (#86),
+  SoC / re-anchoring decisions and the ingest plan (#95), describing a test
+  before processing (#96), per-test slices of cell-level files (#87), and the
+  last error paths of the client, CLI and reading names (#104).
+* **Typing**: the pyarrow and cellpy objects the slices and cell links use are
+  typed through protocols, not bare `Any` (#94).
+
 ## [0.4.0] - 2026-12-08
 
 **Breaking:** the old import paths deprecated in 0.3.0 are removed. CLI

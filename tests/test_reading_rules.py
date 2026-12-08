@@ -41,6 +41,14 @@ def _rule(**fields):
         ([_rule(rate="c4", rate_tolerance=True)], "test 5 rule 1: 'rate_tolerance' must be a number"),
         ([_rule(rate="c4", rate_tolerance=0)], "test 5 rule 1: 'rate_tolerance' must be greater than 0"),
         ([_rule(cycles="1"), _rule()], "test 5 rule 2: give 'cycles', 'step', or 'rate'"),
+        (
+            [{"reading": "ocv", "name": "ocv_x", "rate": "c4"}],
+            "test 5 rule 1: a rate only applies to capacity or charge_capacity (cellpy rates only capacities)",
+        ),
+        (
+            [{"reading": "dc_resistance", "name": "dc_resistance_c4"}],
+            "test 5 rule 1: a rate only applies to capacity or charge_capacity (cellpy rates only capacities)",
+        ),
     ],
 )
 def test_bad_rules_name_the_problem(rules, message):
@@ -68,3 +76,31 @@ def test_rated_name_alone_and_tolerance_with_a_rated_name_are_accepted():
         json.dumps({"5": [_rule(name="capacity_c4"), _rule(name="capacity_c20", rate_tolerance=0.1), _rule(step=3)]})
     )
     assert parsed.rules_for(5) is not None and len(parsed.rules_for(5)) == 3
+
+
+def test_rated_rules_for_capacities_and_cycle_rules_for_anything_are_accepted():
+    rules = parse_reading_names_json(
+        json.dumps(
+            {
+                "5": [
+                    {"reading": "charge_capacity", "name": "charge_capacity_c4"},
+                    {"reading": "ocv", "name": "ocv_c4", "cycles": "3"},
+                    {"reading": "dc_resistance", "name": "ir_rpt", "step": 2, "rate": "c4"},
+                ]
+            }
+        )
+    )
+    assert [rule.name for rule in rules.by_test[5]] == ["charge_capacity_c4", "ocv_c4", "ir_rpt"]
+
+
+@pytest.mark.parametrize("text", ["capacity_c4,ocv_c4", "dc_resistance_1c"])
+def test_name_list_refuses_rated_names_cellpy_never_rates(text):
+    from cellpy_connectors.batbase.reading_names import parse_reading_name_list
+
+    bad = next(name for name in text.split(",") if not name.startswith("capacity"))
+    with pytest.raises(ReadingNamesError) as caught:
+        parse_reading_name_list(text)
+    assert str(caught.value) == (
+        f"Not a rated reading name: {bad!r}; a rate only applies to capacity or charge_capacity "
+        "(cellpy rates only capacities)"
+    )

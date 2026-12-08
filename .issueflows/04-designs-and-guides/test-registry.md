@@ -105,9 +105,11 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_files.py::test_a_missing_member_is_reported | no | | processing.files.replace_zip_member | #72 | ProcessingError (was silent) |
 | tests/test_reading_extract.py::test_cycles_rule_uses_the_last_cycle_and_drops_cycle_policy | yes | | processing.readings.extract_checkup_readings | #74 | fake checkup_readings; cycle path ran nowhere else without the Test13311 fixture |
 | tests/test_reading_extract.py::test_rated_rules_share_one_rates_call_and_are_renamed | yes | | processing.readings.extract_checkup_readings | #74 | one rates= call, canonical tokens, tolerance wins, renaming |
-| tests/test_reading_extract.py::test_plain_capacity_is_kept_only_before_a_rated_one | no | | processing.readings._rate_rule_readings | #74 | pins an order dependence as is; change deliberately (follow-up) |
 | tests/test_read_options.py::test_cycles_errors | yes | | processing.read_options.parse_cycles | #74 | every bad --cycles shape, message word for word |
 | tests/test_read_options.py::test_files_columns_errors | yes | | processing.read_options.parse_files_columns | #74 | --files --columns messages word for word |
 | tests/test_batbase_cli_output.py::test_process_text_output | yes | | batbase.cli_process | #71 | --no-json lines BatBase's worker parses: posted / wrote / error on stderr |
 | tests/test_batbase_cli_output.py::test_extract_map_with_several_tests_exits_2 | no | | batbase.cli_extract | #71 | exit 2 and its message |
 | tests/test_batbase_cli_output.py::test_read_text_output | no | | batbase.cli_read | #71 | --no-json lines, failure on stderr, exit 1 |
+| tests/test_reading_names.py::test_cellpy_rates_return_only_rated_capacities_then_ocv | yes | | cellpy checkup_readings(rates=) contract | #79 | real Test13311; skips without the fixture (CI) |
+| tests/test_reading_extract.py::test_plain_capacity_is_dropped_in_either_order_when_a_capacity_is_asked | yes | | processing.readings._rate_rule_readings | #79 | order-independent (replaces the #74 pin) |
+| tests/test_reading_rules.py::test_name_list_refuses_rated_names_cellpy_never_rates | no | | batbase.reading_names.parse_reading_name_list | #79 | ocv_c4 / dc_resistance_1c refused |

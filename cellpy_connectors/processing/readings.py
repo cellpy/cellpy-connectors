@@ -240,9 +240,11 @@ def _rate_rule_readings(
     """Readings for rated rules: one ``rates=`` call, renamed to the requested names."""
     _require_rates()
     entries, want = _rate_entries(rules, import_rate_token())
+    # Decided before the loop, so the result does not depend on cellpy's order (#79). cellpy
+    # omits unrated capacities when given rates=; one that does come is dropped when a capacity
+    # was asked for, like the default capacity on the cycle path.
+    capacity_posted = capacity_posted or any(rule.reading in _CAPACITIES for rule in rules)
     collected: list = []
-    # ``capacity_posted`` changes inside the loop: a plain capacity is kept only if it comes
-    # before any rated one in cellpy's output (pinned in tests/test_reading_extract.py, #74).
     for reading in checkup(cell, rates=entries, **kwargs):
         parsed = split_rated_name(reading.name)
         if parsed is None:
@@ -252,8 +254,6 @@ def _rate_rule_readings(
             continue
         if parsed in want:
             collected.append(_rename_reading(reading, want[parsed]))
-            if parsed[0] in _CAPACITIES:
-                capacity_posted = True
         # Unrequested rated sibling (e.g. charge_capacity_c4 when only capacity asked) dropped.
     return collected
 

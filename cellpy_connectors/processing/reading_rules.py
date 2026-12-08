@@ -62,6 +62,11 @@ def expand_cycles(spec: str) -> list[int]:
     return cycles
 
 
+#: The readings cellpy rates (``capacity_<token>``, ``charge_capacity_<token>``). Every
+#: other reading (``ocv``, ``dc_resistance``) comes from the default cycle choice (#79).
+RATED_READINGS = frozenset({"capacity", "charge_capacity"})
+_RATE_ONLY_FOR = "a rate only applies to capacity or charge_capacity (cellpy rates only capacities)"
+
 #: Keys a reading rule may have (the `ReadingRule` fields).
 RULE_KEYS = frozenset({"reading", "name", "cycles", "step", "rate", "rate_tolerance"})
 
@@ -92,13 +97,12 @@ class ReadingRule:
         unknown = sorted(set(rule) - RULE_KEYS)
         if unknown:
             raise ReadingNamesError(f"{where}: unknown keys {', '.join(unknown)}")
-        reading, name = rule.get("reading"), rule.get("name")
-        if not isinstance(reading, str) or not reading:
-            raise ReadingNamesError(f"{where}: 'reading' must be a non-empty string")
-        if not isinstance(name, str) or not name:
-            raise ReadingNamesError(f"{where}: 'name' must be a non-empty string")
+        reading = _check_text(rule.get("reading"), "reading", where)
+        name = _check_text(rule.get("name"), "name", where)
         cycles, step, rate = rule.get("cycles"), rule.get("step"), rule.get("rate")
         _check_selector(cycles, step, rate, name, where)
+        if cycles is None and step is None and reading not in RATED_READINGS:
+            raise ReadingNamesError(f"{where}: {_RATE_ONLY_FOR}")
         tolerance = rule.get("rate_tolerance")
         if tolerance is not None:
             _check_tolerance(tolerance, rate, name, where)
@@ -118,6 +122,8 @@ class ReadingRule:
         if parsed is None:
             raise ReadingNamesError(f"Not a rated reading name: {name!r}")
         base, token = parsed
+        if base not in RATED_READINGS:
+            raise ReadingNamesError(f"Not a rated reading name: {name!r}; {_RATE_ONLY_FOR}")
         return cls(reading=base, name=name, rate=token)
 
     @property
@@ -132,6 +138,12 @@ class ReadingRule:
             return self.rate
         parsed = split_rated_name(self.name)
         return parsed[1] if parsed else None
+
+
+def _check_text(value: JsonValue, key: str, where: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ReadingNamesError(f"{where}: '{key}' must be a non-empty string")
+    return value
 
 
 def _check_selector(cycles: JsonValue, step: JsonValue, rate: JsonValue, name: str, where: str) -> None:

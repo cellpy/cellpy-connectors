@@ -108,3 +108,6 @@ current issue**. `/iflow-doctor` may audit the whole suite against this table.
 | tests/test_reading_extract.py::test_plain_capacity_is_kept_only_before_a_rated_one | no | | processing.readings._rate_rule_readings | #74 | pins an order dependence as is; change deliberately (follow-up) |
 | tests/test_read_options.py::test_cycles_errors | yes | | processing.read_options.parse_cycles | #74 | every bad --cycles shape, message word for word |
 | tests/test_read_options.py::test_files_columns_errors | yes | | processing.read_options.parse_files_columns | #74 | --files --columns messages word for word |
+| tests/test_batbase_cli_output.py::test_process_text_output | yes | | batbase.cli_process | #71 | --no-json lines BatBase's worker parses: posted / wrote / error on stderr |
+| tests/test_batbase_cli_output.py::test_extract_map_with_several_tests_exits_2 | no | | batbase.cli_extract | #71 | exit 2 and its message |
+| tests/test_batbase_cli_output.py::test_read_text_output | no | | batbase.cli_read | #71 | --no-json lines, failure on stderr, exit 1 |

@@ -26,6 +26,7 @@ consumer and must not reimplement them.
 | Registry | entry-point group `cellpy_connectors.connectors` → `ConnectorSpec`; shipped connectors use it too (`batbase = cellpy_connectors.batbase.client:SPEC`); loaded lazily, once (#49) |
 | Bad plugin | failed import, not a spec, name ≠ `spec.name`, reserved name (`ping`, `configure`), duplicate, or failing CLI factory → skipped with `RuntimeWarning` |
 | Connector CLI | optional `ConnectorSpec.cli` factory, mounted as `cellpy connectors <name>` by `cli.build_app()` |
+| CLI layout (#71) | A connector's commands and their Typer options live in its `cli.py`; each command's work is a plan (option checks, usage errors exit 2) and a runner (loop, output, failures exit 1) in `cli_<command>.py`, with shared helpers in `cli_common.py` (BatBase: `cli_process`, `cli_extract`, `cli_read`). Patchable seams (`_client`, `_backend`) stay in `cli.py` and are passed to the runners; heavy imports stay inside functions so the CLI imports without cellpy. Output and errors are pinned in `tests/test_batbase_cli_output.py` |
 | Auth hook | `ApiClientBase.auth_headers()`, `refresh_auth()` (one retry after 401), `raise_for_status()` (connector messages) |
 | URL scope | requests outside `base_url` are refused, so auth headers never go to another host |
 | Env vars | `CELLPY_<NAME>_…` per connector |

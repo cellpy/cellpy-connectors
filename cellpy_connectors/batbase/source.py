@@ -56,7 +56,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -129,20 +129,8 @@ def journal_row_to_meta(row: Mapping[str, Any]) -> tuple[dict[str, Any], dict[st
     keys with a usable value are emitted (the cellpy contract forbids
     ``None`` placeholders).
     """
-    cell: dict[str, Any] = {}
+    cell: dict[str, Any] = _positive_numbers(row)
     test: dict[str, Any] = {}
-
-    for source_key, target in (
-        ("mass", "mass"),
-        ("total_mass", "tot_mass"),
-        ("area", "active_electrode_area"),
-        ("loading", "active_electrode_loading"),
-    ):
-        value = _float(row.get(source_key))
-        # 0 or less is "not known": older BatBase reports mass 0 for cells
-        # without electrodes, and cellpy divides by it.
-        if value is not None and value > 0:
-            cell[target] = value
 
     nom_cap, specifics = _nominal_capacity(row)
     if nom_cap is not None:
@@ -155,26 +143,42 @@ def journal_row_to_meta(row: Mapping[str, Any]) -> tuple[dict[str, Any], dict[st
     if cell_type:
         cell["cell_type"] = cell_type
 
-    comment = clean_text(row.get("comments"))
-    if comment:
-        cell["comment"] = comment
-
-    label = clean_text(row.get("label"))
-    if label:
-        test["cell_name"] = label
-
+    _put_text(cell, "comment", row.get("comments"))
+    _put_text(test, "cell_name", row.get("label"))
     cycle_mode = batbase_cycle_mode(clean_text(row.get("test_mode")), cell_type_code)
     if cycle_mode:
         test["cycle_mode"] = cycle_mode
-
-    schedule = clean_text(row.get("test_schedule"))
-    if schedule:
-        test["schedule_file_name"] = schedule
+    _put_text(test, "schedule_file_name", row.get("test_schedule"))
 
     # ``instrument`` (the channel's loader) stays in ``raw``: cellpy's
     # ``source_type`` is load provenance the framework stamps, and the
     # contract forbids a source pre-filling it.
     return cell, test
+
+
+#: Journal-row numbers → cell fields. 0 or less is "not known": older BatBase
+#: reports mass 0 for cells without electrodes, and cellpy divides by it.
+_CELL_NUMBERS = (
+    ("mass", "mass"),
+    ("total_mass", "tot_mass"),
+    ("area", "active_electrode_area"),
+    ("loading", "active_electrode_loading"),
+)
+
+#: File-entry text fields → ``FileRef`` keywords.
+_FILE_TEXT = (("mtime", "mtime"), ("checksum", "checksum"), ("instrument_loader", "loader"), ("location", "location"))
+
+
+def _positive_numbers(row: Mapping[str, Any]) -> dict[str, float]:
+    numbers = {target: _float(row.get(source_key)) for source_key, target in _CELL_NUMBERS}
+    return {target: value for target, value in numbers.items() if value is not None and value > 0}
+
+
+def _put_text(out: dict[str, Any], key: str, value: JsonValue) -> None:
+    """``out[key]`` = the stripped text of ``value``, unless it is blank."""
+    text = clean_text(value)
+    if text:
+        out[key] = text
 
 
 def journal_row_files(row: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
@@ -188,32 +192,22 @@ def journal_row_files(row: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
     payload = row.get("files")
     if not isinstance(payload, list):
         return ()
-    files: list[dict[str, Any]] = []
-    for entry in payload:
-        if not isinstance(entry, Mapping):
-            continue
-        uri = clean_text(entry.get("uri"))
-        if not uri:
-            continue
-        mapped: dict[str, Any] = {
-            "kind": clean_text(entry.get("kind")) or "",
-            "uri": uri,
-            "order": int(entry.get("order") or 0),
-        }
-        size = entry.get("size")
-        if size is not None and size != "":
-            mapped["size"] = size
-        for source_key, target in (
-            ("mtime", "mtime"),
-            ("checksum", "checksum"),
-            ("instrument_loader", "loader"),
-            ("location", "location"),
-        ):
-            text = clean_text(entry.get(source_key))
-            if text is not None:
-                mapped[target] = text
-        files.append(mapped)
-    return tuple(files)
+    refs = (_file_ref(entry) for entry in payload if isinstance(entry, Mapping))
+    return tuple(ref for ref in refs if ref is not None)
+
+
+def _file_ref(entry: Mapping[str, Any]) -> dict[str, Any] | None:
+    """One ``files[]`` entry as ``FileRef`` keywords; ``None`` without a ``uri``."""
+    uri = clean_text(entry.get("uri"))
+    if not uri:
+        return None
+    ref: dict[str, Any] = {"kind": clean_text(entry.get("kind")) or "", "uri": uri, "order": int(entry.get("order") or 0)}
+    size = entry.get("size")
+    if size is not None and size != "":
+        ref["size"] = size
+    for source_key, target in _FILE_TEXT:
+        _put_text(ref, target, entry.get(source_key))
+    return ref
 
 
 def _nominal_capacity(row: Mapping[str, Any]) -> tuple[float | None, str | None]:
@@ -302,7 +296,7 @@ class BatBaseMetadataSource:
         now = self._clock()
         if self._journal is not None and now - self._journal.at < self.cache_seconds:
             return self._journal.rows
-        rows = [r for r in self.client.get_all(JOURNAL_ENDPOINT) if isinstance(r, dict)]
+        rows = _dict_rows(self.client.get_all(JOURNAL_ENDPOINT))
         self._journal = _Cached(rows, now)
         return rows
 
@@ -350,54 +344,65 @@ class BatBaseMetadataSource:
         return tuple(self._record(row) for row in rows)
 
     def _rows_for(self, kind: str, key: str, project: str | None) -> list[dict[str, Any]]:
-        if kind == "external_id":
-            if not key.isdigit():
+        lookups: dict[str, Callable[[str], list[dict[str, Any]]]] = {
+            "external_id": self._rows_for_external_id,
+            "tag": lambda tag: self._rows_for_tag(tag, project),
+            "cell_name": self._rows_for_cell_name,
+            "test_name": self._rows_for_test_name,
+        }
+        lookup = lookups.get(kind)
+        if lookup is None:
+            logger.debug("batbase: query kind %r not supported", kind)
+            return []
+        return lookup(key)
+
+    def _rows_for_external_id(self, key: str) -> list[dict[str, Any]]:
+        if not key.isdigit():
+            return []
+        try:
+            row = self.client.get(f"{JOURNAL_ENDPOINT}/{key}")
+        except ConnectorError as exc:
+            if _is_not_found(exc):
                 return []
-            try:
-                row = self.client.get(f"{JOURNAL_ENDPOINT}/{key}")
-            except ConnectorError as exc:
-                if _is_not_found(exc):
-                    return []
-                raise
-            return [row] if isinstance(row, dict) else []
+            raise
+        return [row] if isinstance(row, dict) else []
 
-        if kind == "tag":
-            return self._rows_for_tag(key, project)
+    def _rows_for_cell_name(self, key: str) -> list[dict[str, Any]]:
+        """Rows whose ``label`` is ``key``; failing that, whose ``name`` or ``device_name`` is."""
+        rows = self._journal_rows()
+        hits = [r for r in rows if clean_text(r.get("label")) == key]
+        return hits or [r for r in rows if key in (clean_text(r.get("name")), clean_text(r.get("device_name")))]
 
-        if kind == "cell_name":
-            rows = self._journal_rows()
-            hits = [r for r in rows if clean_text(r.get("label")) == key]
-            if not hits:
-                hits = [r for r in rows if clean_text(r.get("name")) == key or clean_text(r.get("device_name")) == key]
-            return hits
-
-        if kind == "test_name":
-            return [r for r in self._journal_rows() if clean_text(r.get("name")) == key]
-
-        logger.debug("batbase: query kind %r not supported", kind)
-        return []
+    def _rows_for_test_name(self, key: str) -> list[dict[str, Any]]:
+        return [r for r in self._journal_rows() if clean_text(r.get("name")) == key]
 
     def _rows_for_tag(self, key: str, project: str | None) -> list[dict[str, Any]]:
         if key.isdigit():
-            return [r for r in self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag=int(key)) if isinstance(r, dict)]
+            return _dict_rows(self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag=int(key)))
         if project:
-            return [
-                r
-                for r in self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag__name=key, cellpy_tag__project=project)
-                if isinstance(r, dict)
-            ]
+            return _dict_rows(self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag__name=key, cellpy_tag__project=project))
         # No project scope: resolve the tag name across visible projects.
-        tag_ids = [
-            t["id"] for t in self.client.get_all(TAG_ENDPOINT) if isinstance(t, dict) and clean_text(t.get("name")) == key
-        ]
-        rows: list[dict[str, Any]] = []
-        seen: set[Any] = set()
-        for tag_id in tag_ids:
-            for r in self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag=tag_id):
-                if isinstance(r, dict) and r.get("id") not in seen:
-                    seen.add(r.get("id"))
-                    rows.append(r)
-        return rows
+        return _unique_by_id(self.client.get_all(JOURNAL_ENDPOINT, cellpy_tag=tag_id) for tag_id in self._tag_ids_named(key))
+
+    def _tag_ids_named(self, name: str) -> list[Any]:
+        return [tag["id"] for tag in _dict_rows(self.client.get_all(TAG_ENDPOINT)) if clean_text(tag.get("name")) == name]
+
+
+def _dict_rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
+    """The rows of an API listing that are objects."""
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _unique_by_id(listings: Iterable[Iterable[Any]]) -> list[dict[str, Any]]:
+    """The rows of several listings, in order, each ``id`` once."""
+    rows: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    for listing in listings:
+        for row in _dict_rows(listing):
+            if row.get("id") not in seen:
+                seen.add(row.get("id"))
+                rows.append(row)
+    return rows
 
 
 def _is_not_found(exc: ConnectorError) -> bool:

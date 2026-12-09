@@ -1,0 +1,46 @@
+Request Year:,2026
+Test:,99999
+Test Description:,
+TestRegime Name:,OCV generic long HP
+TestRegime Suffix:,PJSV
+TestRegime CellSize:,1500 mAh
+TestRegime Version:,8
+TestRegime GUID:,F3C7B2F2A6674F3AB8403D622A27CB2B
+Portfolio:,Default Map
+Project:,Default Project
+Project Group Name:,Immediate
+Project Group Description:,Immediate
+Project Group Memo:,
+Project Group Storage Environment:,R.T./AMB
+Project Group Test Environment:,R.T./AMB
+Number Of Cells:,1
+Parameter names:,C-Rate (mAh),Mass (kg),Peak power (W)
+Parameter values:,64000,1.161,500
+Names of initialized variables:
+LotID:,839
+Part Name:,<NONE>
+Chemistry:,Li-ion LG NMC
+Battery Type:,Default Battery Type
+Battery Type Alias:,Default Battery Type
+Manufacturer Name:,Other
+Production Date:,01/06/2026 17:46:18
+Production Line:,<NONE>
+Production Shift:,<NONE>
+Finish Date:,01/01/0001 00:00:00
+Finish Date Format:,G
+Finish Year:,0
+Finish Week:,52
+Manufacturing Year:,2026
+Manufacturing Week:,1
+Date Made:,01/06/2026 17:46:18
+Date Made Format:,G
+Requestor:,vie
+Product ID:,LG LGV JP3
+Storage Delay:,0 days
+Test Temp:,R.T./AMB
+Start Time:,01/06/2026 17:46:49
+Start Time Format:,G
+End Time:,01/06/2026 17:49:40
+End Time Format:,G
+Operator Instructions:,
+Test,Cell,Rack,Shelf,Position,Cell ID,Step,Instruction Name,Cycle,Total Time (Hours in hh:mm:ss.xxx),Load On Time (Hours in hh:mm:ss.xxx),Step Time (Seconds),Cycle Charge Time (Hours in hh:mm:ss.xxx),Cycle Discharge Time (Hours in hh:mm:ss.xxx),Real Time,Position Start Time,Voltage (V),Current (A),Charge Capacity (mAh),Discharge Capacity (mAh),Charge Energy (mWh),Discharge Energy (mWh),ReasonCode,Charge Energy Density (Wh/kg),Discharge Energy Density (Wh/kg),50% DoD (mV),50% DoD vs CRate (mV),PeakPower 1 (W),PeakPower 2 (W),Open Circuit Voltage 1 (mV),Open Circuit Voltage 2 (mV),Coulombic Efficiency,Internal Resistance 1 (mOhm),Internal Resistance 2 (mOhm),Temp (°C),Station Temperature (°C),

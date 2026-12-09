@@ -76,6 +76,7 @@ def _process(tmp_path, raws, memory, loader="pec_csv", *, target=None, **backend
         "build": build_writes_pid,
         "open_built": open_built,
         "stamp": lambda p, m, **kw: None,
+        "has_rows": lambda path, loader: True,
     }
     result = process_test(
         BatBaseProcessingSource(Client([str(p) for p in raws], loader)),

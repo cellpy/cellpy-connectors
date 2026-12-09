@@ -26,6 +26,7 @@ class ProcessResult:
     answer: Any = None
     error: str | None = None
     raw_inputs: list[dict[str, Any]] = field(default_factory=list)
+    skipped_raw: list[dict[str, str]] = field(default_factory=list)
     cellpy: CellpyWriteInfo | None = None
     companion_results: list[ProcessResult] = field(default_factory=list)
     largest_raw_mib: float | None = None
@@ -48,6 +49,7 @@ class ProcessResult:
             "answer": self.answer,
             "error": self.error,
             "raw_inputs": self.raw_inputs,
+            "skipped_raw": self.skipped_raw,
             "cellpy": self.cellpy.as_dict() if self.cellpy is not None else None,
             "largest_raw_mib": self.largest_raw_mib,
             "total_raw_mib": self.total_raw_mib,

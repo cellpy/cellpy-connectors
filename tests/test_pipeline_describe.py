@@ -46,6 +46,7 @@ def _backend(built: list[Any]) -> DefaultCellpyBackend:
         build=build,
         open_built=lambda path: "cell",
         stamp=lambda path, meta, **kwargs: None,
+        has_rows=lambda path, loader: True,
     )
 
 

@@ -175,7 +175,8 @@ def _streaming_backend(**parts):
     def build(paths, loader, out, mode, **kwargs):
         out.write_bytes(b"built")
 
-    return DefaultCellpyBackend(build=build, add_soc_file=lambda path, kwargs: None, **parts)
+    defaults = {"build": build, "add_soc_file": lambda path, kwargs: None, "has_rows": lambda path, loader: True}
+    return DefaultCellpyBackend(**(defaults | parts))
 
 
 def test_a_failed_move_onto_the_target_drops_the_companions(tmp_path):
@@ -217,3 +218,115 @@ def test_stamp_gets_its_keywords_and_its_own_type_error_is_reported(tmp_path):
     )
     assert calls == [({"cell_name": "lims-5"}, None, "L5", "lims")]  # called once, not retried
     assert result.error == "TypeError: bug inside stamp"
+
+
+# --- #108: raw files with no data rows -------------------------------------------------
+
+
+def _recording_build(built: list[list[Path]]):
+    def build(paths, loader, out, mode, **kwargs):
+        built.append(list(paths))
+        out.write_bytes(b"built")
+
+    return build
+
+
+def _probe(empty: set[str], probed: list[str]):
+    def has_rows(path, loader):
+        probed.append(path.name)
+        return path.name not in empty
+
+    return has_rows
+
+
+def _three_raws(tmp_path: Path) -> list[str]:
+    return [_raw(tmp_path, name) for name in ("t1.csv", "t2.csv", "t3.csv")]
+
+
+def test_a_multi_file_build_skips_a_raw_file_with_no_data_rows(tmp_path, caplog):
+    raws = _three_raws(tmp_path)
+    built: list[list[Path]] = []
+    with caplog.at_level("WARNING", logger="cellpy_connectors.processing.pipeline"):
+        result = process_test(
+            FakeLims({5: raws}, metadata=False),
+            _streaming_backend(build=_recording_build(built), open_built=lambda path: "cell",
+                               has_rows=_probe({"t2.csv"}, [])),
+            5,
+            extract=_extract,
+            settings=ProcessSettings(dry_run=True, memory=NO_STREAMING),
+        )
+    assert result.ok, result.error
+    assert [[path.name for path in paths] for paths in built] == [["t1.csv", "t3.csv"]]
+    assert result.skipped_raw == [{"uri": raws[1], "reason": "no data rows"}]
+    assert [item["uri"] for item in result.raw_inputs] == raws  # still listed as an input
+    assert result.as_dict()["skipped_raw"] == result.skipped_raw
+    assert [record.getMessage() for record in caplog.records] == [f"Test 5: skipping {raws[1]} (no data rows)"]
+
+
+def test_a_build_where_no_raw_file_has_data_rows_fails(tmp_path):
+    raws = _three_raws(tmp_path)
+    built: list[list[Path]] = []
+    result = process_test(
+        FakeLims({5: raws}, metadata=False),
+        _streaming_backend(build=_recording_build(built), has_rows=_probe({"t1.csv", "t2.csv", "t3.csv"}, [])),
+        5,
+        extract=_extract,
+        settings=ProcessSettings(dry_run=True, memory=NO_STREAMING),
+    )
+    assert result.error == "ProcessingError: Test 5: no raw file has data rows: t1.csv, t2.csv, t3.csv"
+    assert built == []
+
+
+def test_a_single_raw_file_is_not_probed(tmp_path):
+    probed: list[str] = []
+    built: list[list[Path]] = []
+    result = process_test(
+        FakeLims({5: [_raw(tmp_path)]}, metadata=False),
+        _streaming_backend(build=_recording_build(built), open_built=lambda path: "cell",
+                           has_rows=_probe({"a.csv"}, probed)),
+        5,
+        target=CellpyTargetSpec(target=str(tmp_path / "out.cellpy"), mode="create"),
+        extract=_extract,
+        settings=ProcessSettings(dry_run=True, memory=NO_STREAMING),
+    )
+    assert result.ok, result.error
+    assert probed == []
+    assert [[path.name for path in paths] for paths in built] == [["a.csv"]]
+    assert result.skipped_raw == []
+
+
+def test_raw_files_above_the_probe_size_are_not_probed(tmp_path, monkeypatch):
+    from cellpy_connectors.processing import pipeline
+
+    raws = _three_raws(tmp_path)
+    Path(raws[2]).write_text("bigger")  # 6 bytes, over a 3-byte limit
+    monkeypatch.setattr(pipeline, "EMPTY_PROBE_MAX_BYTES", 3)
+    probed: list[str] = []
+    built: list[list[Path]] = []
+    result = process_test(
+        FakeLims({5: raws}, metadata=False),
+        _streaming_backend(build=_recording_build(built), open_built=lambda path: "cell",
+                           has_rows=_probe({"t3.csv"}, probed)),
+        5,
+        extract=_extract,
+        settings=ProcessSettings(dry_run=True, memory=NO_STREAMING),
+    )
+    assert result.ok, result.error
+    assert probed == ["t1.csv", "t2.csv"]
+    assert [[path.name for path in paths] for paths in built] == [["t1.csv", "t2.csv", "t3.csv"]]
+    assert result.skipped_raw == []
+
+
+def test_other_build_errors_are_not_swallowed(tmp_path):
+    def build(paths, loader, out, mode, **kwargs):
+        raise OSError("Could not detect PEC header row in t2.csv")
+
+    result = process_test(
+        FakeLims({5: _three_raws(tmp_path)}, metadata=False),
+        _streaming_backend(build=build, has_rows=_probe(set(), [])),
+        5,
+        extract=_extract,
+        settings=ProcessSettings(dry_run=True, memory=NO_STREAMING),
+    )
+    assert result.error == "OSError: Could not detect PEC header row in t2.csv"
+    assert result.skipped_raw == []

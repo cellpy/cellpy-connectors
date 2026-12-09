@@ -40,6 +40,7 @@ on it at runtime.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -77,6 +78,12 @@ from cellpy_connectors.processing.soc import SocSettings, add_soc_columns
 
 # -- what a connector provides ----------------------------------------------
 
+
+logger = logging.getLogger(__name__)
+
+# Raw files up to this size are probed for data rows before a multi-file streamed
+# build (#108); a header-only file is small, a real test file is rarely this small.
+EMPTY_PROBE_MAX_BYTES = 2**20
 
 @dataclass(frozen=True)
 class TestJob:
@@ -343,10 +350,11 @@ def _streamed(run: _Run, plan: _Plan) -> None:
     """Build the file in a scratch folder, stamp it, add SoC, read it, move it onto the target."""
     result, backend, spec, settings = run.result, run.backend, run.spec, run.settings
     assert plan.mode is not None, "only called for a streamed ingest"
+    paths = _skip_empty_raws(run, plan)
     with scratch_dir(plan.destination, settings.dry_run) as scratch:
         built = scratch / "build.cellpy"
         stream_ingest(
-            plan.paths,
+            paths,
             plan.loader,
             built,
             mode=plan.mode,
@@ -387,6 +395,27 @@ def _stamp(run: _Run, metadata: CellMetadata, built: Path) -> None:
         external_id=metadata.external_id,
         external_source=metadata.external_source,
     )
+
+
+def _skip_empty_raws(run: _Run, plan: _Plan) -> list[Path]:
+    """``plan.paths`` without small raw files that have no data rows (#108).
+
+    Only a multi-file ingest is probed: one empty file there is a skipped file,
+    recorded in ``skipped_raw``; a single file fails in the build as before.
+    """
+    if len(plan.paths) < 2:
+        return plan.paths
+    kept: list[Path] = []
+    for path, item in zip(plan.paths, run.result.raw_inputs, strict=True):
+        if int(item["size"]) <= EMPTY_PROBE_MAX_BYTES and not run.backend.has_rows(path, plan.loader):
+            run.result.skipped_raw.append({"uri": str(item["uri"]), "reason": "no data rows"})
+            logger.warning("Test %s: skipping %s (no data rows)", run.test_id, item["uri"])
+        else:
+            kept.append(path)
+    if not kept:
+        names = ", ".join(path.name for path in plan.paths)
+        raise ProcessingError(f"Test {run.test_id}: no raw file has data rows: {names}")
+    return kept
 
 
 def _streamed_readings(run: _Run, loader: str, built: Path) -> None:

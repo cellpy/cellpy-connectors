@@ -286,6 +286,13 @@ For a cell tested in several tests, BatBase sends an object instead of a path:
 the largest single raw file, not the whole cell. The readings are taken from
 the written file (steps, summary and its last raw row).
 
+A raw file with no data rows (a test that was set up but never ran, so cellpy
+reads only its header) does not stop a build of several raw files: it is left
+out, logged as a warning, and listed in the result's `skipped_raw` as
+`{"uri": …, "reason": "no data rows"}`. `skipped_raw` is always present (`[]`
+when nothing was skipped). If no file has data rows, the test fails. A single
+raw file with no data rows still fails, as before.
+
 ### Read summary, steps, or metadata
 
 `read` prints one JSON object per `.cellpy` file and writes nothing. It opens

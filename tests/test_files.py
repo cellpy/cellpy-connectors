@@ -1,4 +1,4 @@
-"""`processing.files.replace_zip_member`: rewrite one member of a ``.cellpy`` zip (#72). No cellpy."""
+"""`processing.files.replace_zip_member`: rewrite one member of a ``.cellpy`` zip (#72); `is_no_data_error` (#108). No cellpy."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from cellpy_connectors.errors import ProcessingError
-from cellpy_connectors.processing.files import V9_META_JSON, default_stamp, replace_zip_member
+from cellpy_connectors.processing.files import V9_META_JSON, default_stamp, is_no_data_error, replace_zip_member
 
 #: (name, bytes, compression) of the members of a small test zip, in order.
 MEMBERS = [
@@ -107,3 +107,19 @@ def test_stamp_rewrites_only_meta_json(tmp_path: Path) -> None:
     after = _members(path)
     assert after[0] == before[0] and after[2] == before[2]
     assert json.loads(after[1][3]) == {"tests": {"1": {"test_id": 1, "cell_name": "LGV JP3_SK05A30027"}}}
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (OSError("Could not read any data from /raw/Test1.csv. Aborting."), True),
+        (OSError("Could not read /raw/Test1.csv. Loader returned None. Aborting."), True),
+        (OSError("Could not detect PEC header row in /raw/Test1.csv"), False),
+        (OSError("Could not read /raw/Test1.csv: permission denied"), False),
+        (FileNotFoundError("Could not read any data from x"), True),  # an OSError subclass
+        (ValueError("Could not read any data from /raw/Test1.csv. Aborting."), False),
+        (RuntimeError("boom"), False),
+    ],
+)
+def test_is_no_data_error_matches_only_cellpys_no_data_messages(exc, expected):
+    assert is_no_data_error(exc) is expected

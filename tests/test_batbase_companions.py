@@ -17,6 +17,7 @@ from tests.batbase_fakes import (
     FakeStreaming,
     _file,
     _row,
+    every_file_has_rows,
 )
 
 
@@ -82,6 +83,7 @@ def test_streamed_readings_tests_posts_owner_and_companions(tmp_path):
             append=streaming.append,
             open_built_slices=fake_slices,
             stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
         ),
         10,
         target=CellpyTargetSpec(
@@ -152,6 +154,7 @@ def test_owner_post_failure_still_posts_companion_readings(tmp_path):
             append=streaming.append,
             open_built_slices=lambda p, rt, pm: {10: "s10", 11: "s11"},
             stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
         ),
         10,
         target=CellpyTargetSpec(
@@ -197,6 +200,7 @@ def test_companion_extract_failure_does_not_fail_owner_or_other_companions(tmp_p
             append=streaming.append,
             open_built_slices=lambda p, rt, pm: {10: "s10", 11: "s11", 12: "s12"},
             stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
         ),
         10,
         target=CellpyTargetSpec(
@@ -238,6 +242,7 @@ def test_unmatched_readings_tests_report_errors(tmp_path):
             append=streaming.append,
             open_built_slices=lambda p, rt, pm: {10: "s10", 11: None},
             stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
         ),
         10,
         target=CellpyTargetSpec(
@@ -267,6 +272,7 @@ def test_unmatched_readings_tests_report_errors(tmp_path):
             append=streaming.append,
             open_built_slices=lambda p, rt, pm: {10: None, 11: "s11"},
             stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
         ),
         10,
         target=CellpyTargetSpec(

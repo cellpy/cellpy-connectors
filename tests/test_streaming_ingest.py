@@ -24,7 +24,7 @@ from cellpy.utils.readings import checkup_readings  # noqa: E402
 from cellpy_connectors.batbase.formats import FilesRowsLayout, readings_payload  # noqa: E402
 from cellpy_connectors.batbase.processing import BatBaseProcessingSource  # noqa: E402
 from cellpy_connectors.processing.backend import DefaultCellpyBackend  # noqa: E402
-from cellpy_connectors.processing.files import default_open_built  # noqa: E402
+from cellpy_connectors.processing.files import default_has_rows, default_open_built  # noqa: E402
 from cellpy_connectors.processing.ingest import CellpyTargetSpec  # noqa: E402
 from cellpy_connectors.processing.memory import MemoryPolicy  # noqa: E402
 from cellpy_connectors.processing.pipeline import ProcessSettings, process_test  # noqa: E402
@@ -399,3 +399,93 @@ def test_soc_off_leaves_the_summary_without_soc(raws, tmp_path, monkeypatch):
     assert result.ok, result.error
     assert result.soc.as_dict() == {"added": False, "reason": "CELLPY_CONNECTORS_SOC=off"}
     assert "soc_end" not in cellpy.get(str(target)).data.summary.columns
+
+
+# --- #108: a raw file with no data rows ------------------------------------------------
+
+EMPTY = Path(__file__).parent / "data" / "pec_header_only" / "Test99999.csv"
+
+
+@pytest.fixture
+def empty_raw(raws) -> Path:
+    """A PEC file cut off after its column header: the file of a test that never started."""
+    return Path(shutil.copy2(EMPTY, raws[0].parent / EMPTY.name))
+
+
+def _skipped(*paths):
+    return [{"uri": uri, "reason": "no data rows"} for uri in _uris(paths)]
+
+
+@pytest.mark.parametrize("at", [0, 1, 3], ids=["first", "middle", "last"])
+def test_create_skips_a_raw_file_with_no_data_rows(raws, empty_raw, tmp_path, at):
+    manifest = list(raws)
+    manifest.insert(at, empty_raw)
+    target = tmp_path / "processed" / "cell.cellpy"
+    result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris(manifest)})
+
+    assert result.ok, result.error
+    assert result.skipped_raw == _skipped(empty_raw)
+    assert sorted(item["uri"] for item in result.raw_inputs) == sorted(_uris(manifest))
+    oracle = _in_memory_campaign(raws)
+    _assert_same_tables(target, oracle)
+    assert result.readings == readings_payload(25195, checkup_readings(oracle))
+    assert client.posted[0]["readings"] == result.readings
+
+
+def test_rebuild_skips_a_raw_file_with_no_data_rows(raws, empty_raw, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    created, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws[:2])})
+    assert created.ok, created.error
+
+    rebuilt, _ = _process(raws, target, {"mode": "rebuild", "manifest_uris": _uris([*raws, empty_raw])})
+
+    assert rebuilt.ok, rebuilt.error
+    assert rebuilt.skipped_raw == _skipped(empty_raw)
+    _assert_same_tables(target, _in_memory_campaign(raws))
+
+
+def test_append_skips_a_new_raw_file_with_no_data_rows(raws, empty_raw, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    created, _ = _process(raws, target, {"mode": "create", "manifest_uris": _uris(raws[:2])})
+    assert created.ok, created.error
+
+    appended, _ = _process(
+        raws,
+        target,
+        {"mode": "append", "existing": f"smb://processed/{target.name}", "delta_uris": _uris([empty_raw, raws[2]])},
+    )
+
+    assert appended.ok, appended.error
+    assert appended.skipped_raw == _skipped(empty_raw)
+    _assert_same_tables(target, _in_memory_campaign(raws))
+
+
+def test_a_build_with_only_empty_raw_files_fails_and_writes_nothing(raws, empty_raw, tmp_path):
+    second = Path(shutil.copy2(empty_raw, empty_raw.with_name("Test99998.csv")))
+    target = tmp_path / "processed" / "cell.cellpy"
+    target.parent.mkdir()
+    result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris([empty_raw, second])})
+
+    assert result.error == "ProcessingError: Test 25195: no raw file has data rows: Test99999.csv, Test99998.csv"
+    assert result.skipped_raw == _skipped(empty_raw, second)
+    assert client.posted == []
+    assert list(target.parent.iterdir()) == []
+
+
+def test_a_single_empty_raw_file_still_fails_in_cellpy(raws, empty_raw, tmp_path):
+    target = tmp_path / "processed" / "cell.cellpy"
+    result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris([empty_raw])})
+
+    assert result.error is not None
+    assert result.error.startswith("OSError: Could not read any data from ")
+    assert result.skipped_raw == []
+    assert client.posted == []
+
+
+def test_default_has_rows_is_false_only_for_cellpys_no_data_error(raws, empty_raw, tmp_path):
+    placeholder = tmp_path / "placeholder.csv"
+    placeholder.write_text("raw")  # cellpy fails on it, but not with "no data": the build reports that
+
+    assert default_has_rows(empty_raw, "pec_csv") is False
+    assert default_has_rows(raws[0], "pec_csv") is True
+    assert default_has_rows(placeholder, "pec_csv") is True

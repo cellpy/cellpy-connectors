@@ -38,6 +38,7 @@ from tests.batbase_fakes import (
     _process,
     _row,
     _save_bytes,
+    every_file_has_rows,
 )
 
 EXPECTED = Path(__file__).parent / "data" / "json_contract.txt"
@@ -109,6 +110,7 @@ def _streamed_with_companion(tmp: Path, mp: pytest.MonkeyPatch) -> list[dict]:
         open_built_slices=lambda path, readings_tests, path_map: {10: "slice-10", 11: "slice-11"},
         extract=lambda cell: readings[cell],
         stamp=lambda path, meta, **kw: None,
+        has_rows=every_file_has_rows,
         target=CellpyTargetSpec(
             target=str(tmp / "cell.cellpy"),
             mode="create",

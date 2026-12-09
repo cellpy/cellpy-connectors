@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from cellpy_connectors.processing.files import (
     default_append,
     default_build,
+    default_has_rows,
     default_load,
     default_open_built,
     default_save,
@@ -41,6 +42,7 @@ class CellpyBackend(Protocol):
     - ``add_soc_cell(cell, kwargs)`` / ``add_soc_file(path, kwargs)``: state of
       charge; may return ``{"anchors": n}``.
     - ``run_isolated(fn, *args, **kwargs)``: run a big build in a child process.
+    - ``has_rows(path, loader)``: False when a raw file has no data rows (#108).
     """
 
     # Read-only: a backend is configured once (e.g. the frozen `DefaultCellpyBackend`).
@@ -74,6 +76,9 @@ class CellpyBackend(Protocol):
     @property
     def run_isolated(self) -> Callable[..., Any]: ...
 
+    @property
+    def has_rows(self) -> Callable[[Path, str], bool]: ...
+
 
 @dataclass(frozen=True)
 class DefaultCellpyBackend:
@@ -91,3 +96,4 @@ class DefaultCellpyBackend:
     add_soc_cell: Callable[[Any, dict[str, Any]], dict[str, Any] | None] = default_add_soc_cell
     add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None] = default_add_soc_file
     run_isolated: Callable[..., Any] = run_in_child
+    has_rows: Callable[[Path, str], bool] = default_has_rows

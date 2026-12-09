@@ -305,6 +305,7 @@ def test_streamed_create_and_append_get_metadata_and_stamp(tmp_path):
         append=append,
         open_built=lambda path: "cell",
         stamp=lambda path, meta, **kw: stamps.append((path.read_bytes(), meta)),
+        has_rows=lambda path, loader: True,
     )
     client = FakeClient(_with_files(_commercial(), names[0]))
     create = CellpyTargetSpec(target=str(tmp_path / "out.cellpy"), mode="create", manifest_uris=tuple(f"smb://raw/{n}" for n in names[:2]))

@@ -346,6 +346,7 @@ def test_without_targets_json_adds_cellpy_null_and_raw_inputs(tmp_path):
     assert payload["cellpy"] is None
     assert payload["raw_inputs"][0]["uri"] == str(raw)
     assert payload["raw_inputs"][0]["size"] == 3
+    assert payload["skipped_raw"] == []
     assert set(payload) == {
         "test_id",
         "ok",
@@ -355,6 +356,7 @@ def test_without_targets_json_adds_cellpy_null_and_raw_inputs(tmp_path):
         "answer",
         "error",
         "raw_inputs",
+        "skipped_raw",
         "cellpy",
         "largest_raw_mib",
         "total_raw_mib",

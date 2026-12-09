@@ -92,7 +92,13 @@ class FakeStreaming:
         return "built-cell"
 
     def kwargs(self):
-        return {"build": self.build, "append": self.append, "open_built": self.open_built}
+        # Every fake raw file has data rows: no cellpy probe (#108).
+        return {"build": self.build, "append": self.append, "open_built": self.open_built, "has_rows": every_file_has_rows}
+
+
+def every_file_has_rows(path, loader):
+    """No raw file is empty: skip the cellpy probe (#108)."""
+    return True
 
 
 def _no_in_memory_load(paths, loader):

@@ -117,6 +117,35 @@ def default_load(paths: list[Path], loader: str, **get_kwargs: Any) -> CellLike:
     return cellpy.get(target if len(target) > 1 else target[0], instrument=loader, **get_kwargs)
 
 
+_NO_DATA_MESSAGES = ("Could not read any data from ",)
+
+
+def is_no_data_error(exc: BaseException) -> bool:
+    """True for cellpy's "this raw file has no data rows" error (#108).
+
+    cellpy 2.2 raises a builtin ``OSError`` with one of two messages
+    (``cellreader.from_raw`` / ``_continuation_raw``); match them here
+    until cellpy has a typed exception.
+    """
+    if not isinstance(exc, OSError):
+        return False
+    message = str(exc)
+    if message.startswith(_NO_DATA_MESSAGES):
+        return True
+    return message.startswith("Could not read ") and "Loader returned None" in message
+
+
+def default_has_rows(path: Path, loader: str) -> bool:
+    """False only when cellpy says ``path`` has no data rows; other errors are left to the build."""
+    import cellpy
+
+    try:
+        cellpy.get(str(path), instrument=loader)
+    except Exception as exc:  # noqa: BLE001 - any other error is the build's to report
+        return not is_no_data_error(exc)
+    return True
+
+
 def _streaming() -> ModuleType:
     try:
         from cellpy.readers import streaming

@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-09
+
+Bugfix for multi-file and cell-level builds. CLI commands, options and
+messages are unchanged. Process JSON gains one additive key.
+
+* **Empty raw files skipped**: a raw file that cellpy reads only a header from
+  (a test set up but never run) no longer aborts a multi-file or cell-level
+  create, rebuild or append. Before a streamed build of two or more files,
+  each file up to 1 MiB is probed; empty ones are left out, logged as a
+  warning, and listed in the new always-present `skipped_raw` field on the
+  process result (`[]` when none). They stay in `raw_inputs`. All files empty
+  still fails with a clear error; a single empty file fails as before (#108).
+
 ## [0.4.1] - 2026-12-08
 
 A quality release: no function above radon complexity B, no module with a

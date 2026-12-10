@@ -216,6 +216,33 @@ def batbase_extract(
     echo_readings(plan.path, run_extract(plan), as_json=as_json)
 
 
+@batbase_app.command("peek")
+def batbase_peek(
+    file: str = typer.Argument(..., help="Local `.cellpy` path (v9 zip)."),
+    as_json: bool = typer.Option(True, "--json/--no-json", help="Print JSON (default)."),
+) -> None:
+    """Print a cheap v9 manifest (frame schemas, row counts, member sizes). Writes nothing.
+
+    Needs a cellpy with ``peek`` (jepegit/cellpy#1294). Older cellpy exits 1
+    with a clear error. No BatBase token.
+    """
+    import json
+    from pathlib import Path
+
+    from cellpy_connectors.batbase import cli_read
+
+    payload = cli_read.peek_manifest(Path(file))
+    if as_json:
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+    elif payload.get("ok"):
+        frames = ",".join(payload.get("frames") or [])
+        typer.echo(f"v{payload.get('cellpy_file_version')}: {frames} cycles={payload.get('cycle_count')}")
+    else:
+        typer.echo(payload.get("error") or "failed", err=True)
+    if not payload.get("ok"):
+        raise typer.Exit(code=1)
+
+
 @batbase_app.command("read")
 def batbase_read(
     test_ids: list[int] | None = typer.Argument(None, help="BatBase test ids. Omit when using --file or --files."),

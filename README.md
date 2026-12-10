@@ -295,16 +295,23 @@ raw file with no data rows still fails, as before.
 
 ### Read summary, steps, or metadata
 
-`read` prints one JSON object per `.cellpy` file and writes nothing. It opens
-v9 files without their raw rows (`load_raw=False`), so a large cell reads in
-bounded memory. `--file`
-needs no token. Test ids look up the primary `kind=cellpy` file on the test.
+`read` prints one JSON object per `.cellpy` file and writes nothing. On a
+cellpy that has `read_frames` (jepegit/cellpy#1294), a v9 ``--what summary``
+or ``steps`` request loads only that frame (optional column and finite cycle
+pushdown from `--columns` / `--cycles`); older cellpy keeps
+`get(..., load_raw=False)`. HDF5 is still loaded whole. `--file` needs no
+token. Test ids look up the primary `kind=cellpy` file on the test.
 
 ```bash
 cellpy connectors batbase read --file /data/processed/cell.cellpy --what summary
 cellpy connectors batbase read 321 --what steps --columns cycle,voltage
 cellpy connectors batbase read --file cell.cellpy --what meta
+cellpy connectors batbase peek /data/processed/cell.cellpy
 ```
+
+`peek` prints a cheap v9 manifest (frame schemas, row counts, zip member
+sizes, `cycle_count`) via `cellpy.peek` when available; it writes nothing and
+needs no token.
 
 `--series` (summary only) is a small vocabulary in this package:
 `cycle`, `discharge_capacity`, `charge_capacity`, and the `_gravimetric` /

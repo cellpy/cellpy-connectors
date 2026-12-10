@@ -44,7 +44,13 @@ def read_request(
 ) -> ReadRequest:
     """The `ReadRequest` for ``--file`` / test ids (at most 10000 rows by default); a bad option exits 2."""
     from cellpy_connectors.processing.read import ReadRequest
-    from cellpy_connectors.processing.read_options import parse_columns, parse_cycles, parse_max_rows, parse_series
+    from cellpy_connectors.processing.read_options import (
+        parse_columns,
+        parse_cycle_values,
+        parse_cycles,
+        parse_max_rows,
+        parse_series,
+    )
 
     try:
         return ReadRequest(
@@ -52,6 +58,7 @@ def read_request(
             series=parse_series(series, what=what),
             columns=parse_columns(columns),
             cycles=parse_cycles(cycles),
+            cycle_values=parse_cycle_values(cycles),
             retention_ref=retention_ref,
             max_rows=parse_max_rows(10000 if max_rows is None else max_rows),
         )
@@ -137,6 +144,38 @@ def emitter(
     return emit
 
 
+def peek_manifest(path: Path) -> dict[str, Any]:
+    """Cheap v9 manifest via ``cellpy.peek`` when available; else a clear error dict."""
+    import cellpy
+
+    if not hasattr(cellpy, "peek"):
+        return {
+            "ok": False,
+            "error": "cellpy.peek is not available; upgrade cellpy (jepegit/cellpy#1294).",
+            "path": str(path),
+        }
+    if not path.exists():
+        return {"ok": False, "error": f"FileNotFoundError: {path} not found", "path": str(path)}
+    try:
+        manifest = cellpy.peek(path)
+    except Exception as exc:  # noqa: BLE001 - reported to the caller
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "path": str(path)}
+    payload = {
+        "ok": True,
+        "path": getattr(manifest, "path", str(path)),
+        "cellpy_file_version": getattr(manifest, "cellpy_file_version", None),
+        "frames": list(getattr(manifest, "frames", ()) or ()),
+        "columns": {key: list(value) for key, value in (getattr(manifest, "columns", None) or {}).items()},
+        "num_rows": dict(getattr(manifest, "num_rows", None) or {}),
+        "member_sizes": dict(getattr(manifest, "member_sizes", None) or {}),
+        "cycle_count": getattr(manifest, "cycle_count", None),
+        "raw_data_files": getattr(manifest, "raw_data_files", None),
+        "cell": dict(getattr(manifest, "cell", None) or {}),
+        "tests": dict(getattr(manifest, "tests", None) or {}),
+    }
+    return payload
+
+
 def read_files_map(
     files_json: str,
     what: str,
@@ -151,11 +190,17 @@ def read_files_map(
     from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
     from cellpy_connectors.batbase.worker_input import load_files_map
     from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
-    from cellpy_connectors.processing.read_options import parse_cycles, parse_files_columns, parse_max_rows
+    from cellpy_connectors.processing.read_options import (
+        parse_cycle_values,
+        parse_cycles,
+        parse_files_columns,
+        parse_max_rows,
+    )
 
     try:
         chosen = parse_files_columns(columns)
         chosen_cycles = parse_cycles(cycles)
+        chosen_cycle_values = parse_cycle_values(cycles)
         row_cap = None if max_rows is None else parse_max_rows(max_rows)
         targets = load_files_map(files_json)
     except ValueError as exc:
@@ -165,7 +210,13 @@ def read_files_map(
     # still works without a map.
     mapping = path_map_option(path_map) if any(target.raw_uris for target in targets) else []
     request = ReadRequest(
-        what=what, columns=chosen, cycles=chosen_cycles, retention_ref=retention_ref, max_rows=row_cap, path_map=mapping
+        what=what,
+        columns=chosen,
+        cycles=chosen_cycles,
+        cycle_values=chosen_cycle_values,
+        retention_ref=retention_ref,
+        max_rows=row_cap,
+        path_map=mapping,
     )
     emit = emitter(as_json, to_json=files_row_json)
     layout = FilesRowsLayout()

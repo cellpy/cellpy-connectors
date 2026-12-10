@@ -145,6 +145,34 @@ def parse_cycles(spec: str | None) -> Callable[[int], bool] | None:
     return wanted
 
 
+# Cap for expanding finite ``--cycles`` into a list for parquet pushdown.
+_MAX_CYCLE_EXPAND = 100_000
+
+
+def parse_cycle_values(spec: str | None) -> tuple[int, ...] | None:
+    """Finite cycle numbers for ``cellpy.read_frames(..., cycles=)``.
+
+    ``None`` when unset, open-ended (``50-``), or the expansion would exceed
+    `_MAX_CYCLE_EXPAND`. The row filter in `read_cellpy` still applies the
+    predicate from `parse_cycles` in those cases.
+    """
+    if spec is None:
+        return None
+    try:
+        ranges = [_cycle_range(part) for part in _split(spec)]
+    except ValueError as exc:
+        raise ValueError(f"bad --cycles {spec!r}; expected 1-10,20,50-") from exc
+    if any(end is None for _start, end in ranges):
+        return None
+    values: list[int] = []
+    for start, end in ranges:
+        assert end is not None
+        values.extend(range(start, end + 1))
+        if len(values) > _MAX_CYCLE_EXPAND:
+            return None
+    return tuple(dict.fromkeys(values))
+
+
 def parse_max_rows(value: int) -> int:
     if value < 1:
         raise ValueError("--max-rows must be at least 1")

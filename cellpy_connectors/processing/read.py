@@ -36,6 +36,7 @@ from cellpy_connectors.processing.read_layout import retention_values as retenti
 from cellpy_connectors.processing.read_layout import series_unit as series_unit
 from cellpy_connectors.processing.read_layout import step_columns as step_columns
 from cellpy_connectors.processing.read_layout import vocabulary_values as vocabulary_values
+from cellpy_connectors.processing.read_options import SERIES_SOURCES
 from cellpy_connectors.processing.slices import match_compact_test_ids
 
 __all__ = [
@@ -47,6 +48,8 @@ __all__ = [
     "TableLayout",
     "aligned",
     "cycle_first",
+    "default_load_cellpy",
+    "load_for_read",
     "meta_json",
     "raw_values",
     "read_cellpy",
@@ -63,7 +66,9 @@ def default_load_cellpy(path: Path) -> CellLike:
 
     ``read`` needs steps, summary and metadata only; a cell built from many raw
     files can hold far more raw rows than fit in memory. HDF5 files have no
-    raw-less load.
+    raw-less load. Prefer `load_for_read` from `read_cellpy` when
+    ``cellpy.read_frames`` is available (summary/steps without loading the
+    other frame).
     """
     import cellpy
 
@@ -144,14 +149,17 @@ class ReadRequest:
     ``what`` is ``summary``, ``steps`` or ``meta``. ``series`` (summary
     vocabulary) and ``columns`` (cellpy columns) select what to print; what
     ``None`` means depends on the layout. ``cycles`` filters rows by cycle
-    number, ``max_rows`` caps them (``None``: no cap). ``path_map`` resolves raw
-    URIs when a cell-level file is sliced to one test (`ReadInput.raw_uris`).
+    number after load; ``cycle_values`` is an optional finite list pushed into
+    ``cellpy.read_frames`` when available. ``max_rows`` caps them (``None``: no
+    cap). ``path_map`` resolves raw URIs when a cell-level file is sliced to
+    one test (`ReadInput.raw_uris`).
     """
 
     what: str
     series: tuple[str, ...] | None = None
     columns: tuple[str, ...] | None = None
     cycles: Callable[[int], bool] | None = None
+    cycle_values: tuple[int, ...] | None = None
     retention_ref: int | None = None
     max_rows: int | None = None
     path_map: list[tuple[str, str]] = field(default_factory=list)
@@ -165,6 +173,100 @@ class ReadInput:
     uri: str
     test_id: int | None = None
     raw_uris: tuple[str, ...] = ()
+
+
+def _projection_columns(
+    what: str,
+    names: tuple[str, ...] | None,
+    *,
+    need_test_id: bool,
+) -> list[str] | None:
+    """Map vocabulary / CLI column names to on-disk names for ``read_frames``.
+
+    ``None`` means no projection (load every column of the selected frame).
+    Derived ``capacity_retention`` pulls ``discharge_capacity_absolute``.
+    """
+    if names is None:
+        return None
+    projected: list[str] = []
+    for name in names:
+        if name == "capacity_retention":
+            projected.append("discharge_capacity_absolute")
+            continue
+        source = SERIES_SOURCES.get(name)
+        if source == "derived":
+            continue
+        if source == "cycle_index":
+            # cellpy.read_frames aliases cycle / cycle_index → cycle_num
+            projected.append("cycle")
+            continue
+        if source:
+            projected.append(source)
+            continue
+        projected.append(name)
+    if what in {"summary", "steps"} and not any(
+        name in projected for name in ("cycle", "cycle_index", "cycle_num")
+    ):
+        projected.insert(0, "cycle")
+    if need_test_id:
+        projected.append("test_id")
+    return list(dict.fromkeys(projected)) or None
+
+
+def _columns_for_partial_load(request: ReadRequest, *, need_test_id: bool) -> list[str] | None:
+    """Column projection for ``read_frames``.
+
+    BatBase ``--files`` puts vocabulary names in ``columns`` (``series`` is
+    unset). ``--file`` / test ids use ``series`` for summary and may add
+    passthrough ``columns``; projecting only the extras would drop the
+    series sources, so those loads skip projection. Steps project
+    ``columns`` when set.
+    """
+    if request.what == "summary" and request.series is None:
+        return _projection_columns(request.what, request.columns, need_test_id=need_test_id)
+    if request.what == "steps":
+        return _projection_columns(request.what, request.columns, need_test_id=need_test_id)
+    if need_test_id:
+        # Cell-level slice needs test_id even when we otherwise skip projection.
+        return _projection_columns(request.what, request.columns or ("cycle",), need_test_id=True)
+    return None
+
+
+def load_for_read(path: Path, request: ReadRequest, *, need_fid: bool = False) -> CellLike:
+    """Load a ``.cellpy`` for one ``read`` request, preferring ``read_frames``.
+
+    When ``cellpy.read_frames`` exists (jepegit/cellpy#1294) and ``path`` is a
+    v9 zip, a ``summary`` or ``steps`` request loads only that frame (plus
+    ``fid`` when ``need_fid``), with optional column and cycle pushdown. Older
+    cellpy, HDF5, ``meta``, or a failed partial load fall back to
+    `default_load_cellpy`. Does not bump the cellpy pin: feature-detect only.
+    """
+    import cellpy
+
+    if request.what not in {"summary", "steps"} or not zipfile.is_zipfile(path):
+        return default_load_cellpy(path)
+    if not hasattr(cellpy, "read_frames"):
+        return default_load_cellpy(path)
+
+    frames: tuple[str, ...] = (request.what, "fid") if need_fid else (request.what,)
+    kwargs: dict[str, Any] = {"frames": frames}
+    columns = _columns_for_partial_load(request, need_test_id=need_fid)
+    if columns is not None:
+        kwargs["columns"] = columns
+    if request.cycle_values is not None:
+        kwargs["cycles"] = list(request.cycle_values)
+
+    try:
+        return cellpy.read_frames(str(path), **kwargs)
+    except Exception:  # noqa: BLE001 - fall back; keep BatBase JSON contract
+        # Unknown projected column, missing member, etc. — keep the JSON
+        # contract by falling back to the pre-#1294 path.
+        if "columns" in kwargs or "cycles" in kwargs:
+            try:
+                return cellpy.read_frames(str(path), frames=frames)
+            except Exception:  # noqa: BLE001 - last resort full load
+                return default_load_cellpy(path)
+        return default_load_cellpy(path)
 
 
 @dataclass
@@ -228,7 +330,9 @@ def read_cellpy(
     filtered by ``request.cycles`` and capped at ``request.max_rows``.
     ``item.raw_uris`` (with ``item.test_id``) first slices a cell-level file to
     one test, via the same URI → compact-id match as check-up
-    ``readings_tests``. Any failure is reported in the result, never raised.
+    ``readings_tests``. When ``load`` is the default, uses `load_for_read`
+    (``read_frames`` when available). Pass another ``load`` to force a path.
+    Any failure is reported in the result, never raised.
     """
     result = ReadResult(ok=True, test_id=item.test_id, uri=item.uri, what=request.what, path=str(item.path))
     if not item.path.exists():
@@ -237,7 +341,10 @@ def read_cellpy(
         return result
     try:
         result.size, result.mtime = file_stamp(item.path)
-        cell = load(item.path)
+        if load is default_load_cellpy:
+            cell = load_for_read(item.path, request, need_fid=bool(item.raw_uris))
+        else:
+            cell = load(item.path)
         if request.what == "meta":
             result.meta = meta_json(cell, item.path)
             return result

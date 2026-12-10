@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+* **Faster summary/steps reads**: when cellpy exposes `read_frames`
+  (jepegit/cellpy#1294, not required yet), `batbase read` for v9 zips loads
+  only the requested frame instead of steps+summary via `get(load_raw=False)`.
+  `--what`, `--columns`, and finite `--cycles` feed the partial load; open
+  cycle ranges and older cellpy fall back to the previous path. JSON output
+  and defaults are unchanged so current BatBase keeps working. New
+  `batbase peek` prints a cheap v9 manifest when `cellpy.peek` exists.
+
 ## [0.4.2] - 2026-12-09
 
 Bugfix for multi-file and cell-level builds. CLI commands, options and

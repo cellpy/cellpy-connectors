@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cellpy-connectors"
-version = "0.4.2"
+version = "0.4.3"
 description = "Pluggable connectors for cellpy."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13"

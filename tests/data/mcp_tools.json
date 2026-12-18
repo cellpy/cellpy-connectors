@@ -7,7 +7,7 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Confirm the Bearer / credentials work; return host + project membership summary.",
+    "description": "Who the credentials act as: user, token scopes and the projects (id, code, name) they can read.\n\nStart here: project ids are the ``project`` filter of bb_find_cells and bb_list_tests.\n",
     "input_schema": {
       "properties": {},
       "title": "bb_whoamiArguments",
@@ -74,9 +74,33 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Find cells by search / project (page_size capped at 50).",
+    "description": "Find cells by name/serial search, project id, status, cell type id or campaign code.\n\n``status`` is one of unknown, bol, eol, second_life. Filters narrow what\nthe user may see: a foreign project gives an empty list. page_size ≤ 50.\n",
     "input_schema": {
       "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "cell_type": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cell Type"
+        },
         "page": {
           "default": 1,
           "title": "Page",
@@ -110,6 +134,18 @@
           ],
           "default": null,
           "title": "Q"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
         }
       },
       "title": "bb_find_cellsArguments",
@@ -161,9 +197,21 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "List electrochemical experiments (tests).",
+    "description": "List electrochemical experiments (tests) by cell, project, batch or campaign code.\n\nFilters narrow what the user may see: a foreign id gives an empty list.\n",
     "input_schema": {
       "properties": {
+        "batch": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch"
+        },
         "campaign": {
           "anyOf": [
             {
@@ -197,6 +245,18 @@
           "default": 20,
           "title": "Page Size",
           "type": "integer"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
         }
       },
       "title": "bb_list_testsArguments",
@@ -608,6 +668,116 @@
       "read_only_hint": true,
       "title": null
     },
+    "description": "Resolve a code, name, serial number or scanned QR / record URL to BatBase records.\n\nExact matches (any case) first; 3+ characters also match part of a code\nor name. Each result has ``model`` and ``id`` for the bb_get_* tools.\n",
+    "input_schema": {
+      "properties": {
+        "q": {
+          "title": "Q",
+          "type": "string"
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "title": "bb_lookupArguments",
+      "type": "object"
+    },
+    "name": "bb_lookup",
+    "output_schema": {
+      "$defs": {
+        "LookupMatch": {
+          "properties": {
+            "api_url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Api Url"
+            },
+            "how": {
+              "title": "How",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "integer"
+            },
+            "kind": {
+              "title": "Kind",
+              "type": "string"
+            },
+            "model": {
+              "title": "Model",
+              "type": "string"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Url"
+            }
+          },
+          "required": [
+            "model",
+            "id",
+            "kind",
+            "text",
+            "how",
+            "url",
+            "api_url"
+          ],
+          "title": "LookupMatch",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "data_tag": {
+          "title": "Data Tag",
+          "type": "string"
+        },
+        "q": {
+          "title": "Q",
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/LookupMatch"
+          },
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "q",
+        "results",
+        "data_tag"
+      ],
+      "title": "LookupResult",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
     "description": "Server-side search across one allowed entity.",
     "input_schema": {
       "properties": {
@@ -641,6 +811,128 @@
     "output_schema": {
       "additionalProperties": true,
       "title": "bb_searchDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Find BatBase how-to guides for a question (e.g. \"set up cellpy\", \"drafts\").\n\nEmpty ``q`` lists every guide. Read one with bb_get_guide(slug).\n",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 5,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "q": {
+          "default": "",
+          "title": "Q",
+          "type": "string"
+        }
+      },
+      "title": "bb_search_guidesArguments",
+      "type": "object"
+    },
+    "name": "bb_search_guides",
+    "output_schema": {
+      "$defs": {
+        "GuideSummary": {
+          "properties": {
+            "slug": {
+              "title": "Slug",
+              "type": "string"
+            },
+            "summary": {
+              "title": "Summary",
+              "type": "string"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            },
+            "url": {
+              "title": "Url",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "title",
+            "summary",
+            "url"
+          ],
+          "title": "GuideSummary",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "guides": {
+          "items": {
+            "$ref": "#/$defs/GuideSummary"
+          },
+          "title": "Guides",
+          "type": "array"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "guides"
+      ],
+      "title": "GuideSearchResult",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "One BatBase how-to guide as Markdown, with this BatBase's own addresses filled in.",
+    "input_schema": {
+      "properties": {
+        "slug": {
+          "title": "Slug",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slug"
+      ],
+      "title": "bb_get_guideArguments",
+      "type": "object"
+    },
+    "name": "bb_get_guide",
+    "output_schema": {
+      "properties": {
+        "markdown": {
+          "title": "Markdown",
+          "type": "string"
+        },
+        "slug": {
+          "title": "Slug",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slug",
+        "markdown"
+      ],
+      "title": "GuideText",
       "type": "object"
     },
     "title": null

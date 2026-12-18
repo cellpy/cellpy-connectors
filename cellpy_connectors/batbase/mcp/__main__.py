@@ -14,8 +14,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="batbase-mcp",
         description=(
-            "BatBase User MCP v0 — Streamable HTTP thin client over /api/. "
-            "Separate process; does not import cellpy; read-only tools only."
+            "BatBase User MCP — thin read-only client over /api/. "
+            "--stdio for Claude Desktop, Cursor and Claude Code; Streamable HTTP otherwise. "
+            "Separate process; does not import cellpy."
         ),
     )
     parser.add_argument(
@@ -35,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Streamable HTTP path (default /mcp)",
     )
     parser.add_argument(
+        "--stdio",
+        action="store_true",
+        help="Talk MCP over stdin/stdout (how desktop and CLI clients start a local server)",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -42,9 +48,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # stderr: on --stdio, stdout carries the protocol.
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        stream=sys.stderr,
     )
 
     try:
@@ -59,9 +67,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     server = build_server()
+    import asyncio
+
+    if args.stdio:
+        # Credentials: CELLPY_BATBASE_TOKEN / BATBASE_MCP_TOKEN, else client
+        # credentials from env or the keyring (`cellpy connectors configure batbase`).
+        asyncio.run(server.run_stdio_async())
+        return 0
     # Design: stateless_http + json_response for production HTTP scale.
     # Memory stays low: no session store of cell frames; each tool is one REST GET.
-    import asyncio
 
     asyncio.run(
         server.run_streamable_http_async(

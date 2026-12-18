@@ -15,6 +15,7 @@ from cellpy_connectors.batbase.mcp.common import (
     project_summary,
     run_tool,
 )
+from cellpy_connectors.errors import ConnectorError
 
 if TYPE_CHECKING:  # pragma: no cover
     from mcp.server import MCPServer
@@ -33,16 +34,38 @@ def register_project_tools(server: MCPServer) -> None:
 def _add_bb_whoami(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_whoami(ctx: Context) -> dict[str, Any]:
-        """Confirm the Bearer / credentials work; return host + project membership summary."""
+        """Who the credentials act as: user, token scopes and the projects (id, code, name) they can read.
+
+        Start here: project ids are the ``project`` filter of bb_find_cells and bb_list_tests.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             base = client.whoami()
+            note = "Scopes and membership are enforced by BatBase /api/, not by MCP hints."
+            try:
+                me = client.get("me")
+            except ConnectorError as exc:
+                if exc.status_code != 404:
+                    raise
+                me = None  # BatBase before #1428: no /api/me/
+            if isinstance(me, dict):
+                projects = me.get("projects") or []
+                return {
+                    **base,
+                    "username": me.get("username"),
+                    "scopes": me.get("scopes"),
+                    "is_superuser": me.get("is_superuser"),
+                    "batbase_version": me.get("batbase_version"),
+                    "projects": projects,
+                    "project_count": len(projects),
+                    "note": note,
+                }
             projects, meta = list_page(client, "project", page=1, page_size=20)
             return {
                 **base,
                 "projects": [project_summary(p) for p in projects],
                 "project_count": meta.get("count"),
-                "note": ("Scopes and membership are enforced by BatBase /api/, not by MCP hints."),
+                "note": note,
             }
 
         return run_tool("bb_whoami", ctx, {}, call)
@@ -77,10 +100,17 @@ def _add_bb_find_cells(server: MCPServer) -> None:
         ctx: Context,
         q: str | None = None,
         project: int | None = None,
+        status: str | None = None,
+        cell_type: int | None = None,
+        campaign: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        """Find cells by search / project (page_size capped at 50)."""
+        """Find cells by name/serial search, project id, status, cell type id or campaign code.
+
+        ``status`` is one of unknown, bol, eol, second_life. Filters narrow what
+        the user may see: a foreign project gives an empty list. page_size ≤ 50.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
@@ -88,6 +118,12 @@ def _add_bb_find_cells(server: MCPServer) -> None:
                 filters["search"] = q
             if project is not None:
                 filters["project"] = project
+            if status:
+                filters["status"] = status
+            if cell_type is not None:
+                filters["cell_type"] = cell_type
+            if campaign:
+                filters["campaign"] = campaign
             items, meta = list_page(client, "cell", page=page, page_size=page_size, **filters)
             return {
                 "items": [
@@ -101,7 +137,12 @@ def _add_bb_find_cells(server: MCPServer) -> None:
                 **meta,
             }
 
-        return run_tool("bb_find_cells", ctx, {"q": q, "project": project, "page": page}, call)
+        return run_tool(
+            "bb_find_cells",
+            ctx,
+            {"q": q, "project": project, "status": status, "cell_type": cell_type, "campaign": campaign, "page": page},
+            call,
+        )
 
 
 def _add_bb_get_cell(server: MCPServer) -> None:

@@ -12,8 +12,11 @@ It includes a no-I/O `ping` command, shared credential helpers
 
 Requires **Python 3.13+**. The connector CLI mounts under `cellpy connectors …`.
 Optional **User MCP** (`pip install "cellpy-connectors[mcp]"`) adds the
-`batbase-mcp` Streamable HTTP server — a separate process over BatBase `/api/`
-(read-only; see `docs/batbase-mcp.md`).
+`batbase-mcp` server — a separate, read-only process over BatBase `/api/` for
+AI agents. Run it over stdio from Claude Desktop, Cursor or Claude Code
+(`uvx --from "cellpy-connectors[mcp]" batbase-mcp --stdio`) or as a Streamable
+HTTP server. It also serves BatBase's how-to guides as tools, resources and
+skills (see `docs/batbase-mcp.md`).
 
 ## Install
 

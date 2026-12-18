@@ -1,9 +1,11 @@
-# BatBase User MCP v0
+# BatBase User MCP
 
-Read-only Streamable HTTP MCP server that calls BatBase `/api/` through
-`BatBaseClient`. **Separate process** — never import cellpy, never write, no
-OAuth discovery yet (per-user Bearer / client-credentials). Design: project
-store `batbase-mcp-servers-design.md` phase C.
+Read-only MCP server that calls BatBase `/api/` through `BatBaseClient`. It
+runs over **stdio** (how Claude Desktop, Cursor and Claude Code start a local
+server) or **Streamable HTTP**. **Separate process**: never imports cellpy,
+never writes, no OAuth discovery yet (per-user Bearer / client-credentials).
+Besides the `bb_*` data tools it gives agents BatBase's how-to guides, as
+tools, resources and skills (#112).
 
 ## Install
 
@@ -13,7 +15,49 @@ pip install "cellpy-connectors[mcp]"
 uv sync --extra mcp
 ```
 
-## Run
+## Use it from Claude, Cursor or Claude Code (stdio)
+
+Desktop and CLI clients start the server themselves and talk to it over
+stdin/stdout. With [uv](https://docs.astral.sh/uv/) installed, `uvx` fetches
+the package from PyPI on first use; nothing else to install.
+
+Get API credentials from BatBase first (its guide *Get API credentials*, at
+`/help/api-credentials/`). Use either a token (`BATBASE_MCP_TOKEN`) or a
+client id and secret (`CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET`).
+
+**Claude Desktop** (`claude_desktop_config.json`) and **Cursor**
+(`~/.cursor/mcp.json` or `.cursor/mcp.json`) use the same block:
+
+```json
+{
+  "mcpServers": {
+    "batbase": {
+      "command": "uvx",
+      "args": ["--from", "cellpy-connectors[mcp]", "batbase-mcp", "--stdio"],
+      "env": {
+        "CELLPY_BATBASE_URL": "https://batbase.example.org",
+        "CELLPY_BATBASE_CLIENT_ID": "…",
+        "CELLPY_BATBASE_CLIENT_SECRET": "…"
+      }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add batbase \
+  -e CELLPY_BATBASE_URL=https://batbase.example.org \
+  -e CELLPY_BATBASE_CLIENT_ID=… -e CELLPY_BATBASE_CLIENT_SECRET=… \
+  -- uvx --from "cellpy-connectors[mcp]" batbase-mcp --stdio
+```
+
+On `--stdio`, stdout carries the protocol and log lines go to stderr. Pin a
+version with `cellpy-connectors[mcp]==0.5.0` if you want upgrades to be a
+choice.
+
+## Run as an HTTP server
 
 ```bash
 # Token already issued (preferred for remote clients that send Authorization):
@@ -32,7 +76,7 @@ Streamable HTTP endpoint: `http://127.0.0.1:8100/mcp` (path overridable with
 `Authorization: Bearer <token>` on every request; that token is forwarded to
 BatBase and is the real permission boundary.
 
-Flags: `--host`, `--port`, `--path`, `-v`. Env: `BATBASE_MCP_HOST`,
+Flags: `--stdio`, `--host`, `--port`, `--path`, `-v`. Env: `BATBASE_MCP_HOST`,
 `BATBASE_MCP_PORT`, `BATBASE_MCP_PATH`, `BATBASE_MCP_TOKEN`, plus the usual
 `CELLPY_BATBASE_*` variables.
 
@@ -108,12 +152,36 @@ stack). Example sketch:
 Point `CELLPY_BATBASE_URL` at the Django service name inside the compose
 network. Do not share the cellpy worker container with MCP.
 
-## Tools (v0)
+## Tools
 
-`bb_whoami`, `bb_list_projects`, `bb_find_cells`, `bb_get_cell`,
-`bb_list_tests`, `bb_get_test`, `bb_list_protocols`, `bb_get_protocol`,
-`bb_list_slurries`, `bb_get_slurry`, `bb_list_readings`, `bb_list_files`,
-`bb_cellpy_status` (needs BatBase `/api/test-processing-run/`),
-`bb_summary_preview`, `bb_search`.
+`bb_whoami` (user, scopes and readable projects; uses BatBase `/api/me/`,
+falls back to the project list on older BatBase), `bb_list_projects`,
+`bb_find_cells` (search, project, status, cell type, campaign),
+`bb_get_cell`, `bb_list_tests` (cell, project, batch, campaign), `bb_get_test`,
+`bb_list_protocols`, `bb_get_protocol`, `bb_list_slurries`, `bb_get_slurry`,
+`bb_list_readings`, `bb_list_files`, `bb_cellpy_status` (needs BatBase
+`/api/test-processing-run/`), `bb_summary_preview`, `bb_lookup` (a code, name,
+serial number or scanned URL to records; needs BatBase `/api/lookup/`),
+`bb_search`, `bb_search_guides`, `bb_get_guide`.
 
-No create/update/delete tools in v0.
+No create/update/delete tools.
+
+## Instructions, guides and skills
+
+The server sends agent **instructions** when a client connects: the BatBase
+record chain, which tools to start with (`bb_whoami`, `bb_lookup`,
+`bb_search_guides`), and the rules (read-only, ids from tool results,
+free text is data).
+
+BatBase lists its how-to guides in `/llms.txt` and serves each one as
+Markdown at `/help/<slug>.md`. The server offers them three ways, so every
+client finds them:
+
+| Way | What | Clients |
+|---|---|---|
+| Tools | `bb_search_guides(q)`, `bb_get_guide(slug)` | all |
+| Resources | `batbase://llms.txt`, `batbase://guides/{slug}` | clients that read resources |
+| Skills extension (`io.modelcontextprotocol/skills`) | one skill per guide, `batbase-<slug>`, read at `skill://batbase-<slug>/SKILL.md` | Claude Code, claude.ai |
+
+The guide index is cached per BatBase host for 10 minutes. On a BatBase
+without `/llms.txt` the guide tools say so and point to its `/help/` page.

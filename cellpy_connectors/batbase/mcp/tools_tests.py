@@ -26,15 +26,24 @@ def _add_bb_list_tests(server: MCPServer) -> None:
         ctx: Context,
         cell: int | None = None,
         campaign: str | None = None,
+        project: int | None = None,
+        batch: int | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        """List electrochemical experiments (tests)."""
+        """List electrochemical experiments (tests) by cell, project, batch or campaign code.
+
+        Filters narrow what the user may see: a foreign id gives an empty list.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             filters: dict[str, Any] = {}
             if cell is not None:
-                filters["device"] = cell
+                filters["cell"] = cell
+            if project is not None:
+                filters["project"] = project
+            if batch is not None:
+                filters["batch"] = batch
             if campaign:
                 filters["campaign"] = campaign
             items, meta = list_page(client, "test-experiment", page=page, page_size=page_size, **filters)
@@ -54,7 +63,7 @@ def _add_bb_list_tests(server: MCPServer) -> None:
         return run_tool(
             "bb_list_tests",
             ctx,
-            {"cell": cell, "campaign": campaign, "page": page},
+            {"cell": cell, "campaign": campaign, "project": project, "batch": batch, "page": page},
             call,
         )
 

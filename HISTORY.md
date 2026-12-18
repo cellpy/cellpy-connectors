@@ -1,6 +1,26 @@
 # History
 
-## [Unreleased]
+## [0.5.0] - 2026-12-18
+
+`batbase-mcp` becomes the way AI agents (Claude, Cursor, Claude Code) reach
+BatBase. All additions; existing tools keep their names and answers.
+
+* **stdio transport**: `batbase-mcp --stdio` for clients that start a local
+  server; install-free with `uvx --from "cellpy-connectors[mcp]" batbase-mcp
+  --stdio`. Config blocks for each client in `docs/batbase-mcp.md` (#112).
+* **Agent instructions**: the server tells agents the BatBase record chain,
+  which tools to start with and the read-only rules (#112).
+* **BatBase guides**: new tools `bb_search_guides` and `bb_get_guide`, resources
+  `batbase://llms.txt` and `batbase://guides/{slug}`, and one skill per guide
+  through the MCP Skills extension. Needs a BatBase with `/llms.txt` (#112).
+* **`bb_lookup`**: resolve a code, name, serial number or scanned URL to
+  records (BatBase `/api/lookup/`) (#112).
+* **More filters**: `bb_find_cells` takes status, cell type and campaign;
+  `bb_list_tests` takes project and batch and sends `cell` (BatBase's filter
+  name); `bb_whoami` reports scopes and projects from `/api/me/` (#112).
+* `BatBaseClient.get_text(path)` reads non-API pages as text (#112).
+
+## [0.4.3] - 2026-12-10
 
 * **Faster summary/steps reads**: when cellpy exposes `read_frames`
   (jepegit/cellpy#1294, not required yet), `batbase read` for v9 zips loads

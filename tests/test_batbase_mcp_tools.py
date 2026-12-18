@@ -40,6 +40,9 @@ ALL_TOOLS = {
     "bb_cellpy_status",
     "bb_summary_preview",
     "bb_search",
+    "bb_lookup",
+    "bb_search_guides",
+    "bb_get_guide",
 }
 
 
@@ -134,11 +137,14 @@ def test_get_cell_is_tagged_as_untrusted_text(run):
     }
 
 
-def test_list_tests_maps_cell_to_device(run):
+def test_list_tests_sends_batbase_filters(run):
     client = FakeClient({"test-experiment": page({"id": 3, "external_test_id": "T-3", "status": "done", "device": 9})})
-    answer = run(client, "bb_list_tests", cell=9, campaign="spring")
+    answer = run(client, "bb_list_tests", cell=9, project=4, batch=2, campaign="spring")
     assert answer["items"] == [{"id": 3, "label": "T-3", "status": "done", "device": 9}]
-    assert client.calls[0] == ("test-experiment", {"page": 1, "device": 9, "campaign": "spring"})
+    assert client.calls[0] == (
+        "test-experiment",
+        {"page": 1, "cell": 9, "project": 4, "batch": 2, "campaign": "spring"},
+    )
 
 
 def test_get_test_lists_file_pointers(run):

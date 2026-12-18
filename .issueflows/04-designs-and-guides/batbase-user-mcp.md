@@ -24,5 +24,22 @@ the order clients list the tools: `tools_projects`, `tools_tests`,
 (annotations, untrusted-text tag, paging, `run_tool` error handling) are in
 `common`. `tests/test_mcp_tool_snapshot.py` pins names, schemas and order.
 
+**Agent experience (#112, 0.5.0):** BatBase epic #1427 chose to extend this
+server instead of a new package; scientists install it from PyPI with `uvx`.
+Added: `--stdio` transport (desktop/CLI clients; logs to stderr); server
+`instructions` (record chain, start tools, rules); `bb_lookup` over BatBase
+`/api/lookup/`; filters matching BatBase's (`bb_find_cells` status / cell type /
+campaign, `bb_list_tests` cell / project / batch); `bb_whoami` via `/api/me/`
+with a fallback for older BatBase. Guides come from BatBase's `/llms.txt` and
+`/help/<slug>.md` (module `guides`, no MCP imports, index cached per host for
+10 min) and are offered three ways because client support differs: tools
+`bb_search_guides` / `bb_get_guide` (all clients), resources
+`batbase://llms.txt` / `batbase://guides/{slug}`, and the Skills extension
+(`io.modelcontextprotocol/skills`, `skills/list` + `skills/get`, one
+`batbase-<slug>` skill per guide, `resources: "dynamic"` because content is
+per host). Rejected: bundling guide text in the package (would drift from the
+BatBase version the user talks to). `tests/test_batbase_mcp_stdio.py` starts
+the real server over stdio against a stub BatBase.
+
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).

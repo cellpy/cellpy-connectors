@@ -266,6 +266,14 @@ class BatBaseClient(ApiClientBase):
         except ValueError as exc:
             raise ConnectorError(f"Non-JSON response from {response.url}") from exc
 
+    def get_text(self, path: str) -> str:
+        """GET a non-API page under the host (``"llms.txt"``, ``"help/cellpy-setup.md"``) as text.
+
+        Used for BatBase's guides and ``/llms.txt``; ``path`` is relative to
+        the host root, not to ``api/``.
+        """
+        return self.request("GET", path.lstrip("/")).text
+
     def post(self, endpoint: str, payload: JsonValue) -> JsonValue:
         """POST JSON to one API endpoint and return the decoded JSON.
 

@@ -41,5 +41,14 @@ per host). Rejected: bundling guide text in the package (would drift from the
 BatBase version the user talks to). `tests/test_batbase_mcp_stdio.py` starts
 the real server over stdio against a stub BatBase.
 
+**Draft tools (0.6.0, BatBase #1441):** `tools_drafts` adds `bb_draft_resources` (writable
+fields per allowed resource, parsed from BatBase's OpenAPI schema and cached per host),
+`bb_preview_drafts` and `bb_create_drafts` over BatBase's `/api/drafts/` (#1440). Off by
+default: `BATBASE_MCP_ALLOW_DRAFTS` / `--allow-drafts` registers them, adds a drafts paragraph
+to the instructions and makes `client_for` ask for scope `read draft` (else `read`). A 400 row
+error is returned as data (`ok: false`, index, field errors) so the agent can fix the row; a
+403 explains the scope. Rejected: on whenever the token has `draft` (an existing install would
+gain write tools silently).
+
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).

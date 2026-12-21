@@ -109,13 +109,19 @@ def client_for(
     Preference: request Bearer → ``BATBASE_MCP_TOKEN`` / ``CELLPY_BATBASE_TOKEN``
     → client-credentials via :class:`BatBaseClient` defaults.
     """
+    scope = client_scope()
     bearer = resolve_bearer(headers)
     if bearer:
         check_rate_limit(bearer)
-        return BatBaseClient(base_url, access_token=bearer, scope="read")
+        return BatBaseClient(base_url, access_token=bearer, scope=scope)
     # Fall back to client-credentials / anonymous (local AllowAny).
     check_rate_limit("")
-    return BatBaseClient(base_url, scope="read")
+    return BatBaseClient(base_url, scope=scope)
+
+
+def client_scope() -> str:
+    """``read draft`` when draft tools are on (``BATBASE_MCP_ALLOW_DRAFTS``), else ``read``."""
+    return "read draft" if BatBaseSettings.from_env().mcp_allow_drafts else "read"
 
 
 def clamp_page_size(page_size: int | None, default: int = 20) -> int:

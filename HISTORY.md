@@ -1,5 +1,16 @@
 # History
 
+## [0.6.0] - 2026-12-21
+
+* **Draft tools for agents** (off by default): with `BATBASE_MCP_ALLOW_DRAFTS=1` or
+  `batbase-mcp --allow-drafts`, `bb_draft_resources`, `bb_preview_drafts` and
+  `bb_create_drafts` let an agent create NEW BatBase records that await a person's Confirm
+  (BatBase's `/api/drafts/`, ife-bat/batbase#1440). The server then asks for a `read draft`
+  token. Existing records cannot be changed (ife-bat/batbase#1441).
+* `BatBaseClient.post_drafts(rows, preview=...)`.
+* `bb_get_cell` and `bb_get_test` also return `awaiting_review` (and `bb_get_cell` the
+  `serial_number`), so an agent can tell which records still wait for a Confirm.
+
 ## [0.5.0] - 2026-12-18
 
 `batbase-mcp` becomes the way AI agents (Claude, Cursor, Claude Code) reach

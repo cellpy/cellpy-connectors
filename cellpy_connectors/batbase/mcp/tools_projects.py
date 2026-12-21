@@ -155,8 +155,10 @@ def _add_bb_get_cell(server: MCPServer) -> None:
             return {
                 "id": entity_id(row),
                 "name": row.get("name") or row.get("serial_number"),
+                "serial_number": row.get("serial_number"),
                 "project": project_ref(row),
                 "cell_type": row.get("cell_type"),
+                "awaiting_review": bool(row.get("awaiting_review")),
                 "data_tag": DATA_TAG,
             }
 

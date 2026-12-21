@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 
 def main(argv: list[str] | None = None) -> int:
-    from cellpy_connectors.batbase.settings import BatBaseSettings
+    from cellpy_connectors.batbase.settings import MCP_ALLOW_DRAFTS_ENV_VAR, BatBaseSettings
 
     settings = BatBaseSettings.from_env()
     parser = argparse.ArgumentParser(
@@ -41,6 +42,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Talk MCP over stdin/stdout (how desktop and CLI clients start a local server)",
     )
     parser.add_argument(
+        "--allow-drafts",
+        action="store_true",
+        default=settings.mcp_allow_drafts,
+        help=(
+            "Add tools that create NEW records awaiting review in BatBase (needs the 'draft' "
+            "scope, BatBase #1440). Default: $BATBASE_MCP_ALLOW_DRAFTS"
+        ),
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -66,7 +76,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    server = build_server()
+    if args.allow_drafts:
+        # The session reads this to ask BatBase for a "read draft" token.
+        os.environ[MCP_ALLOW_DRAFTS_ENV_VAR] = "1"
+    server = build_server(allow_drafts=args.allow_drafts)
     import asyncio
 
     if args.stdio:

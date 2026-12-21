@@ -8,6 +8,8 @@
   (BatBase's `/api/drafts/`, ife-bat/batbase#1440). The server then asks for a `read draft`
   token. Existing records cannot be changed (ife-bat/batbase#1441).
 * `BatBaseClient.post_drafts(rows, preview=...)`.
+* `bb_get_cell` and `bb_get_test` also return `awaiting_review` (and `bb_get_cell` the
+  `serial_number`), so an agent can tell which records still wait for a Confirm.
 
 ## [0.5.0] - 2026-12-18
 

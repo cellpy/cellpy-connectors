@@ -93,6 +93,7 @@ def _add_bb_get_test(server: MCPServer) -> None:
                 "device": row.get("device"),
                 "device_uuid": row.get("device_uuid"),
                 "specific_basis": row.get("specific_basis"),
+                "awaiting_review": bool(row.get("awaiting_review")),
                 "files": files,
                 "data_tag": DATA_TAG,
             }

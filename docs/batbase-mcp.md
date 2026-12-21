@@ -166,6 +166,24 @@ serial number or scanned URL to records; needs BatBase `/api/lookup/`),
 
 No create/update/delete tools.
 
+## Create records awaiting review (drafts)
+
+Off by default. Set `BATBASE_MCP_ALLOW_DRAFTS=1` in the client's `env` block (or pass
+`--allow-drafts`) and the server asks BatBase for a `read draft` token and adds three tools:
+
+| Tool | What it does |
+|---|---|
+| `bb_draft_resources` | the record types that can be created and the fields each takes (from BatBase's `/api/schema/`) |
+| `bb_preview_drafts(rows)` | checks rows and writes nothing (`POST /api/drafts/preview/`) |
+| `bb_create_drafts(rows)` | creates them, all or nothing (`POST /api/drafts/`) |
+
+`rows` is `[{"resource": "cell", "ref": "c1", "data": {...}}, ...]`; a later row can use
+`{"$ref": "c1"}` in place of an id. Each record shows **Awaiting review** in BatBase until a
+person presses **Confirm** (on the record or under My drafts); the tool returns the links.
+BatBase refuses every other write for a `draft` token, so nothing existing can be changed or
+deleted. Needs BatBase with the draft API (ife-bat/batbase#1440); the BatBase guide
+*Fill in records from Excel or pasted values* walks through it.
+
 ## Instructions, guides and skills
 
 The server sends agent **instructions** when a client connects: the BatBase

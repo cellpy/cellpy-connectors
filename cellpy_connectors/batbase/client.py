@@ -286,6 +286,26 @@ class BatBaseClient(ApiClientBase):
         except ValueError as exc:
             raise ConnectorError(f"Non-JSON response from {response.url}") from exc
 
+    def post_drafts(self, rows: list[Any], *, preview: bool) -> JsonValue:
+        """POST rows to BatBase's draft API (``api/drafts/``, BatBase #1440).
+
+        Needs a token with the ``draft`` scope (``scope="read draft"``). A 400
+        is returned as JSON (it names the bad row and its field errors), not
+        raised; other errors raise as in `request`. Not retried.
+        """
+        path = api_path("drafts/preview" if preview else "drafts")
+        url = self.url_for(path)
+        kwargs: dict[str, Any] = {"json": {"rows": rows}, "timeout": self.timeout}
+        response = self._send("POST", url, {}, kwargs)
+        if response.status_code == 401 and self.refresh_auth():
+            response = self._send("POST", url, {}, kwargs)
+        if response.status_code != 400:
+            self.raise_for_status(response, "POST", url)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ConnectorError(f"Non-JSON response from {response.url}") from exc
+
     def get_all(self, endpoint: str, **params: Any) -> list[Any]:
         """GET every row of a list endpoint, following DRF pagination."""
         return list(self.iter_rows(endpoint, **params))

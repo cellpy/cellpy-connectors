@@ -1,4 +1,4 @@
-"""Assemble the BatBase User MCP server (stdio or Streamable HTTP, read-only)."""
+"""Assemble the BatBase User MCP server (stdio or Streamable HTTP; read-only unless drafts are on)."""
 
 from __future__ import annotations
 
@@ -40,13 +40,30 @@ Rules:
 """
 
 
-def build_server() -> MCPServer:
-    """Return an ``MCPServer`` with every User MCP v0 tool registered."""
+def build_server(allow_drafts: bool | None = None) -> MCPServer:
+    """Return an ``MCPServer`` with every User MCP tool registered.
+
+    ``allow_drafts`` (default: ``BATBASE_MCP_ALLOW_DRAFTS``) adds the tools that
+    create records awaiting review (`tools_drafts`, BatBase #1440).
+    """
     from mcp.server import MCPServer
 
     from cellpy_connectors.batbase.mcp.skills import GuidesSkillsExtension, register_guide_resources
+    from cellpy_connectors.batbase.settings import BatBaseSettings
 
-    server = MCPServer(name="batbase", instructions=INSTRUCTIONS, extensions=[GuidesSkillsExtension()])
+    if allow_drafts is None:
+        allow_drafts = BatBaseSettings.from_env().mcp_allow_drafts
+    instructions = INSTRUCTIONS
+    if allow_drafts:
+        from cellpy_connectors.batbase.mcp import tools_drafts
+
+        instructions = INSTRUCTIONS.replace(
+            "- No tool writes, edits or deletes.",
+            "- No tool edits or deletes. Only the draft tools below create records.",
+        ) + "\n" + tools_drafts.INSTRUCTIONS
+    server = MCPServer(name="batbase", instructions=instructions, extensions=[GuidesSkillsExtension()])
     tools.register(server)
+    if allow_drafts:
+        tools_drafts.register_draft_tools(server)
     register_guide_resources(server)
     return server

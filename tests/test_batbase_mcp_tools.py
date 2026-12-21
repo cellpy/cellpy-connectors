@@ -383,7 +383,7 @@ class FakeServer:
 @pytest.fixture
 def fake_server(monkeypatch) -> FakeServer:
     server = FakeServer()
-    monkeypatch.setattr("cellpy_connectors.batbase.mcp.server.build_server", lambda: server)
+    monkeypatch.setattr("cellpy_connectors.batbase.mcp.server.build_server", lambda allow_drafts=None: server)
     monkeypatch.setattr(logging, "basicConfig", lambda **kw: None)
     return server
 

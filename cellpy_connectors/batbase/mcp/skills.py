@@ -32,7 +32,7 @@ from cellpy_connectors.batbase.mcp.guides import (
     get_guide_text,
     guide_index,
 )
-from cellpy_connectors.batbase.mcp.session import client_for
+from cellpy_connectors.batbase.mcp.session import guide_client
 
 if TYPE_CHECKING:  # pragma: no cover
     from mcp.server import MCPServer
@@ -70,7 +70,7 @@ def _slug_from_skill_uri(uri: str) -> str:
 
 def skill_markdown(slug: str) -> str:
     """``SKILL.md`` for one guide: front matter, then the guide's Markdown."""
-    client = client_for(None)
+    client = guide_client()
     guide = next((g for g in guide_index(client) if g.slug == slug), None)
     if guide is None:
         raise GuideNotFound(f"No guide {slug!r} on this BatBase.")
@@ -102,12 +102,12 @@ class GuidesSkillsExtension(Extension):
         )
 
     async def _list(self, _ctx: ServerRequestContext[Any, Any], _params: RequestParams) -> dict[str, Any]:
-        guides = guide_index(client_for(None))
+        guides = guide_index(guide_client())
         return {"resultType": "complete", "skills": [_entry(g) for g in guides], **_CACHE}
 
     async def _get(self, _ctx: ServerRequestContext[Any, Any], params: SkillGetParams) -> dict[str, Any]:
         slug = _slug_from_skill_uri(params.uri)
-        guide = next((g for g in guide_index(client_for(None)) if g.slug == slug), None)
+        guide = next((g for g in guide_index(guide_client()) if g.slug == slug), None)
         if guide is None:
             raise GuideNotFound(f"No guide {slug!r} on this BatBase.")
         return {"resultType": "complete", "skill": _entry(guide), **_CACHE}
@@ -119,12 +119,12 @@ def register_guide_resources(server: MCPServer) -> None:
     @server.resource("batbase://llms.txt", name="batbase-llms-txt", mime_type="text/markdown")
     def llms_txt() -> str:
         """BatBase's index of guides and API entry points for language models."""
-        return client_for(None).get_text("llms.txt")
+        return guide_client().get_text("llms.txt")
 
     @server.resource("batbase://guides/{slug}", name="batbase-guide", mime_type="text/markdown")
     def guide(slug: str) -> str:
         """One BatBase how-to guide as Markdown."""
-        return get_guide_text(client_for(None), slug)
+        return get_guide_text(guide_client(), slug)
 
     @server.resource("skill://batbase-{slug}/SKILL.md", name="batbase-skill", mime_type="text/markdown")
     def skill(slug: str) -> str:

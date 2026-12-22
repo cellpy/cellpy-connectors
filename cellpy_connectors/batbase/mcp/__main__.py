@@ -1,4 +1,8 @@
-"""CLI entry: ``batbase-mcp`` / ``python -m cellpy_connectors.batbase.mcp``."""
+"""CLI entry: ``batbase-mcp`` / ``python -m cellpy_connectors.batbase.mcp``.
+
+Without a command it runs the MCP server; ``login``, ``logout`` and ``status``
+are about the browser sign-in (`cellpy_connectors.batbase.mcp.sign_in_cli`).
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,12 @@ import sys
 
 
 def main(argv: list[str] | None = None) -> int:
+    from cellpy_connectors.batbase.mcp import sign_in_cli
+
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in sign_in_cli.COMMANDS:
+        return sign_in_cli.main(argv)
+
     from cellpy_connectors.batbase.settings import MCP_ALLOW_DRAFTS_ENV_VAR, BatBaseSettings
 
     settings = BatBaseSettings.from_env()
@@ -18,6 +28,10 @@ def main(argv: list[str] | None = None) -> int:
             "BatBase User MCP — thin read-only client over /api/. "
             "--stdio for Claude Desktop, Cursor and Claude Code; Streamable HTTP otherwise. "
             "Separate process; does not import cellpy."
+        ),
+        epilog=(
+            "Sign-in with the browser: 'batbase-mcp login', 'batbase-mcp status', 'batbase-mcp logout'. "
+            "With --stdio and no credentials set, the browser opens by itself."
         ),
     )
     parser.add_argument(
@@ -84,7 +98,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.stdio:
         # Credentials: CELLPY_BATBASE_TOKEN / BATBASE_MCP_TOKEN, else client
-        # credentials from env or the keyring (`cellpy connectors configure batbase`).
+        # credentials from env or the keyring (`cellpy connectors configure batbase`),
+        # else the user signs in with the browser.
+        from cellpy_connectors.batbase.mcp.session import enable_browser_sign_in
+
+        enable_browser_sign_in()
         asyncio.run(server.run_stdio_async())
         return 0
     # Design: stateless_http + json_response for production HTTP scale.

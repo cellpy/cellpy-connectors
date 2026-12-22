@@ -180,7 +180,8 @@ def test_project_summary() -> None:
 
 def test_headers_from_the_request_context() -> None:
     assert common._headers(None) is None
-    assert common._headers(SimpleNamespace(headers={})) is None
+    assert common._headers(SimpleNamespace(headers=None)) is None  # stdio
+    assert common._headers(SimpleNamespace(headers={})) == {}  # HTTP, without any
     assert common._headers(SimpleNamespace(headers={"authorization": "Bearer x"})) == {"authorization": "Bearer x"}
 
 

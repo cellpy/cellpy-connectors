@@ -122,7 +122,8 @@ also take `0`, `false` and `no`.
 | `CELLPY_BATBASE_PATH_MAP` | none | Stored URI prefix to local folder, `prefix=/path;…` (`--path-map` wins) |
 | **BatBase MCP server** | | |
 | `BATBASE_MCP_HOST` / `BATBASE_MCP_PORT` / `BATBASE_MCP_PATH` | `127.0.0.1` / `8100` / `/mcp` | Where `batbase-mcp` listens |
-| `BATBASE_MCP_TOKEN` | `CELLPY_BATBASE_TOKEN` | Fallback bearer token when a request has none |
+| `BATBASE_MCP_TOKEN` | `CELLPY_BATBASE_TOKEN` | Bearer token for `--stdio`. Without it: client id and secret, else sign-in with the browser |
+| `BATBASE_MCP_SHARE_CREDENTIALS` | off | `1` lets HTTP callers without a token act as the server's user; only for a server nobody else can reach |
 | `BATBASE_MCP_ALLOW_DRAFTS` | off | `1` adds the tools that create new records awaiting review (asks BatBase for a `read draft` token) |
 | `BATBASE_MCP_EXPORT_DIR` | `~/batbase-exports` | where `bb_export_dataset` writes its CSV files (`--stdio` only) |
 

@@ -1,5 +1,20 @@
 # History
 
+## [0.8.1] - 2026-12-22
+
+* **`bb_cellpy_status` finds a cell's shared cellpy file** from any of its tests. BatBase can
+  keep one cellpy file per cell, registered on just one of the cell's tests, so asking about
+  another test, or only the cell, wrongly said there was none. Each entry in `cellpy_files`
+  now names the `test` that holds it, and `cell` is the cell that was searched (#117).
+* **Works with cellpy 2.4** (tested with 2.4.0b2; cellpy 2.2.1 and 2.3.0 still work). cellpy 2.4
+  reports a raw file with no data rows with a new error, so such a file aborted a multi-file or
+  cell-level build again; it is now skipped and listed in `skipped_raw` as before (#118).
+* The check for empty raw files no longer triggers cellpy 2.4's warning about missing cell
+  metadata; the build itself has the metadata (#118).
+* Note: for a test without cell metadata in BatBase, cellpy 2.4 loads PEC files as `full_cell`
+  (before: `anode`). Appending such a test to a file built with an older cellpy mixes the two
+  in the coulombic efficiency; use `rebuild` for those files.
+
 ## [0.8.0] - 2026-12-22
 
 * **`bb_export_dataset`**: writes one table along slurry, electrode sheet, electrode, cell and

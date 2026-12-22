@@ -19,12 +19,13 @@ pytest.importorskip("cellpy.readers.streaming")
 pytest.importorskip("cellpy.utils.readings")
 
 import pandas as pd  # noqa: E402
+from cellpy.exceptions import LoaderError  # noqa: E402
 from cellpy.utils.readings import checkup_readings  # noqa: E402
 
 from cellpy_connectors.batbase.formats import FilesRowsLayout, readings_payload  # noqa: E402
 from cellpy_connectors.batbase.processing import BatBaseProcessingSource  # noqa: E402
 from cellpy_connectors.processing.backend import DefaultCellpyBackend  # noqa: E402
-from cellpy_connectors.processing.files import default_has_rows, default_open_built  # noqa: E402
+from cellpy_connectors.processing.files import default_has_rows, default_open_built, is_no_data_error  # noqa: E402
 from cellpy_connectors.processing.ingest import CellpyTargetSpec  # noqa: E402
 from cellpy_connectors.processing.memory import MemoryPolicy  # noqa: E402
 from cellpy_connectors.processing.pipeline import ProcessSettings, process_test  # noqa: E402
@@ -477,7 +478,8 @@ def test_a_single_empty_raw_file_still_fails_in_cellpy(raws, empty_raw, tmp_path
     result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris([empty_raw])})
 
     assert result.error is not None
-    assert result.error.startswith("OSError: Could not read any data from ")
+    # cellpy 2.2 / 2.3, and 2.4
+    assert result.error.startswith(("OSError: Could not read any data from ", "LoaderError: pec_csv: no data rows in "))
     assert result.skipped_raw == []
     assert client.posted == []
 
@@ -489,3 +491,29 @@ def test_default_has_rows_is_false_only_for_cellpys_no_data_error(raws, empty_ra
     assert default_has_rows(empty_raw, "pec_csv") is False
     assert default_has_rows(raws[0], "pec_csv") is True
     assert default_has_rows(placeholder, "pec_csv") is True
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("pec_csv: no data rows in /raw/Test1.csv", True),
+        ("pec_csv: could not read /raw/no data rows in/Test1.csv: bad header", False),
+    ],
+)
+def test_no_data_error_from_cellpy_2_4(message, expected):
+    """cellpy 2.4 raises its own LoaderError instead of the OSError of 2.2 and 2.3."""
+    assert is_no_data_error(LoaderError(message)) is expected
+    assert is_no_data_error(ValueError(message)) is False
+
+
+def test_the_no_data_probe_hides_only_the_missing_metadata_warning(monkeypatch):
+    """The probe loads without cell metadata on purpose; cellpy 2.4 warns about that."""
+
+    def fake_get(*args, **kwargs):
+        warnings.warn("No nominal_capacity given for this cell; its C-rates use ...", UserWarning, stacklevel=2)
+        warnings.warn("something else", UserWarning, stacklevel=2)
+
+    monkeypatch.setattr(cellpy, "get", fake_get)
+    with pytest.warns(UserWarning) as caught:
+        assert default_has_rows(Path("Test1.csv"), "pec_csv") is True
+    assert [str(w.message) for w in caught] == ["something else"]

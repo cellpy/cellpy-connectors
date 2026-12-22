@@ -7,6 +7,7 @@ commercial cell cycled at C/4 (16 A) with 99.75 % coulombic efficiency.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import zipfile
 from datetime import datetime, timedelta
@@ -418,15 +419,21 @@ def _process_real(tmp_path, row, names, spec=None):
     return target
 
 
-def test_without_metadata_ce_is_inverted_and_c_rate_is_absurd(cellpy, tmp_path):
-    """The behaviour reported in #25: BatBase rows without cell metadata."""
+def test_without_metadata_cellpys_defaults_apply_and_c_rate_is_absurd(cellpy, tmp_path):
+    """The behaviour reported in #25: BatBase rows without cell metadata.
+
+    cellpy 2.4 loads PEC files as full cells by default (jepegit/cellpy#1248);
+    before that the default was ``anode``, which inverts the coulombic efficiency.
+    """
+    full_cell_default = importlib.util.find_spec("cellpy.config.profiles") is not None
     old_row = {"id": 1, "label": None}
     target = _process_real(tmp_path, old_row, ["Test13310.csv"])
     cell = cellpy.get(str(target))
     summary = _summary(cell)
-    assert cell.cycle_mode == "anode"
-    assert summary["coulombic_efficiency"].iloc[0] == pytest.approx(100.25, abs=0.01)
-    assert summary["charge_c_rate"].iloc[0] > 1e6
+    assert cell.cycle_mode == ("full_cell" if full_cell_default else "anode")
+    expected_ce = 99.75 if full_cell_default else 100.25
+    assert summary["coulombic_efficiency"].iloc[0] == pytest.approx(expected_ce, abs=0.01)
+    assert summary["charge_c_rate"].iloc[0] > 1e3  # really C/4; how far off depends on cellpy's default unit
 
 
 def test_commercial_metadata_fixes_ce_and_c_rate_single_file(cellpy, tmp_path, monkeypatch):

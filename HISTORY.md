@@ -1,5 +1,12 @@
 # History
 
+## [0.10.0] - 2026-12-22
+
+* **One-click extension for Claude Desktop on Windows**: each release has a `batbase.mcpb` file.
+  Double-click it, type the BatBase address and sign in with the browser. It needs neither uv nor
+  Python; `uv.exe` is inside, and fetches the rest from PyPI at the first start. A switch adds the
+  tools that create records for review, off by default (ife-bat/batbase#1486).
+
 ## [0.9.0] - 2026-12-22
 
 * **Sign in with the browser**: `batbase-mcp --stdio` needs only `CELLPY_BATBASE_URL`. Without a

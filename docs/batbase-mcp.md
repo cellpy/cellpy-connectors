@@ -15,6 +15,27 @@ pip install "cellpy-connectors[mcp]"
 uv sync --extra mcp
 ```
 
+## Claude Desktop on Windows: one-click extension
+
+Download [batbase.mcpb](https://github.com/cellpy/cellpy-connectors/releases/latest/download/batbase.mcpb),
+double-click it, and type the BatBase address. It needs neither uv nor Python. At the first question
+the browser opens BatBase's Allow page; see [Sign-in](#sign-in).
+
+- **Settings**: the address, and *Let Claude add records for review* (off by default, see
+  [drafts](#create-records-awaiting-review-drafts)).
+- **First start**: downloads Python and the packages from GitHub and PyPI, about 165 MB on disk, to
+  `.batbase-mcp` in the user's home folder. Delete that folder after removing the extension.
+- **Updates**: each file runs one version, with the dependency versions of `uv.lock`. Install a
+  newer file to update. On a Claude Team or Enterprise plan an owner can upload the file instead,
+  and members are then offered updates
+  ([how](https://claude.com/docs/connectors/custom/desktop-extensions-admin)).
+- **Blocked**: with an extension allowlist on, members can only install what an owner has uploaded.
+  The file is not signed, so a PC that requires signed extensions refuses it.
+- **Other computers**: 64-bit Windows only. On a Mac, use the block below.
+
+Built by `packaging/mcpb/build.py`; `packaging/mcpb/check.py` starts it with no uv or Python on the
+PATH, on Windows in CI. The release workflow attaches it after the package is on PyPI.
+
 ## Use it from Claude, Cursor or Claude Code (stdio)
 
 Desktop and CLI clients start the server themselves and talk to it over

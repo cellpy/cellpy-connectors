@@ -16,7 +16,8 @@ Optional **User MCP** (`pip install "cellpy-connectors[mcp]"`) adds the
 AI agents. Run it over stdio from Claude Desktop, Cursor or Claude Code
 (`uvx --from "cellpy-connectors[mcp]" batbase-mcp --stdio`) or as a Streamable
 HTTP server. It also serves BatBase's how-to guides as tools, resources and
-skills (see `docs/batbase-mcp.md`).
+skills (see `docs/batbase-mcp.md`). For Claude Desktop on Windows, each release has a
+one-click extension, `batbase.mcpb`, that needs neither uv nor Python.
 
 ## Install
 

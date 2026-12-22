@@ -1,0 +1,69 @@
+{
+  "manifest_version": "0.3",
+  "name": "batbase",
+  "display_name": "BatBase",
+  "version": "{version}",
+  "description": "Look up cells, tests and guides in BatBase, as yourself.",
+  "long_description": "Connects Claude to your BatBase. Claude sees what you see, and by default it cannot change anything.\n\nAt the first question your browser opens BatBase. Press **Allow**, and go back to Claude.\n\nThe first start downloads Python and the BatBase tools (about 165 MB on disk), so it can take a minute. They are kept in the folder `.batbase-mcp` in your home folder.",
+  "author": {
+    "name": "Jan Petter Maehlen",
+    "url": "https://github.com/cellpy/cellpy-connectors"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cellpy/cellpy-connectors.git"
+  },
+  "documentation": "https://github.com/cellpy/cellpy-connectors/blob/main/docs/batbase-mcp.md",
+  "support": "https://github.com/cellpy/cellpy-connectors/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "uv.exe",
+    "mcp_config": {
+      "command": "${__dirname}/uv.exe",
+      "args": [
+        "--directory",
+        "${__dirname}",
+        "tool",
+        "run",
+        "--python",
+        "3.13",
+        "--constraints",
+        "constraints.txt",
+        "--from",
+        "cellpy-connectors[mcp]=={version}",
+        "batbase-mcp",
+        "--stdio"
+      ],
+      "env": {
+        "CELLPY_BATBASE_URL": "${user_config.batbase_url}",
+        "BATBASE_MCP_ALLOW_DRAFTS": "${user_config.allow_drafts}",
+        "UV_CACHE_DIR": "${HOME}/.batbase-mcp/cache",
+        "UV_PYTHON_INSTALL_DIR": "${HOME}/.batbase-mcp/python",
+        "UV_PYTHON_PREFERENCE": "only-managed",
+        "UV_SYSTEM_CERTS": "true"
+      }
+    }
+  },
+  "tools_generated": true,
+  "keywords": ["battery", "batbase", "cellpy"],
+  "license": "MIT",
+  "compatibility": {
+    "platforms": ["win32"]
+  },
+  "user_config": {
+    "batbase_url": {
+      "type": "string",
+      "title": "BatBase address",
+      "description": "The address you open BatBase with in the browser, for example https://batbase.example.org",
+      "required": true
+    },
+    "allow_drafts": {
+      "type": "boolean",
+      "title": "Let Claude add records for review",
+      "description": "Claude can then add new records. They wait for your review in BatBase. It still cannot change or delete anything. BatBase asks you to sign in again when you turn this on.",
+      "default": false,
+      "required": false
+    }
+  }
+}

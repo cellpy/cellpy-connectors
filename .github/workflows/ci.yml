@@ -37,3 +37,31 @@ jobs:
         run: |
           uv build
           uvx twine check dist/*
+
+  # The one-click extension for Claude Desktop runs on Windows only.
+  mcpb:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Build the wheel and the extension
+        run: |
+          uv build --wheel
+          uv run --no-project --python 3.13 packaging/mcpb/build.py
+
+      - name: Unpack and validate the manifest
+        run: npx -y @anthropic-ai/mcpb@2.1.2 unpack dist/batbase.mcpb unpacked && npx -y @anthropic-ai/mcpb@2.1.2 validate unpacked/manifest.json
+
+      - name: Start it without uv and Python on the PATH
+        env:
+          UV_FIND_LINKS: dist
+        run: uv run --no-project --python 3.13 packaging/mcpb/check.py dist/batbase.mcpb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: batbase-mcpb
+          path: dist/batbase.mcpb

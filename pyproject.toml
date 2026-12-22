@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cellpy-connectors"
-version = "0.9.0"
+version = "0.10.0"
 description = "Pluggable connectors for cellpy."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13"
@@ -84,6 +84,7 @@ packages = ["cellpy_connectors"]
 [tool.hatch.build.targets.sdist]
 only-include = [
     "cellpy_connectors",
+    "packaging",
     "tests",
     "LICENSE",
     "README.md",

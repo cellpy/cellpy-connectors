@@ -12,7 +12,9 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 import shutil
+import warnings
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -118,29 +120,42 @@ def default_load(paths: list[Path], loader: str, **get_kwargs: Any) -> CellLike:
 
 
 _NO_DATA_MESSAGES = ("Could not read any data from ",)
+_LOADER_NO_DATA = re.compile(r"\w+: no data rows in ")
 
 
 def is_no_data_error(exc: BaseException) -> bool:
     """True for cellpy's "this raw file has no data rows" error (#108).
 
-    cellpy 2.2 raises a builtin ``OSError`` with one of two messages
-    (``cellreader.from_raw`` / ``_continuation_raw``); match them here
-    until cellpy has a typed exception.
+    cellpy 2.2 and 2.3 raise a builtin ``OSError`` with one of two messages
+    (``cellreader.from_raw`` / ``_continuation_raw``). cellpy 2.4 raises
+    ``LoaderError("<loader>: no data rows in <file>")``, the type it uses for
+    every loader failure. Match the messages here until cellpy has an exception
+    type of its own for this case.
     """
+    from cellpy.exceptions import LoaderError
+
+    message = str(exc)
+    if isinstance(exc, LoaderError):
+        return _LOADER_NO_DATA.match(message) is not None
     if not isinstance(exc, OSError):
         return False
-    message = str(exc)
     if message.startswith(_NO_DATA_MESSAGES):
         return True
     return message.startswith("Could not read ") and "Loader returned None" in message
 
 
 def default_has_rows(path: Path, loader: str) -> bool:
-    """False only when cellpy says ``path`` has no data rows; other errors are left to the build."""
+    """False only when cellpy says ``path`` has no data rows; other errors are left to the build.
+
+    The file is loaded without cell metadata, since only its rows matter here, so
+    cellpy 2.4's warning about missing metadata is hidden. The build has the metadata.
+    """
     import cellpy
 
     try:
-        cellpy.get(str(path), instrument=loader)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="No .* given for this cell", category=UserWarning)
+            cellpy.get(str(path), instrument=loader)
     except Exception as exc:  # noqa: BLE001 - any other error is the build's to report
         return not is_no_data_error(exc)
     return True

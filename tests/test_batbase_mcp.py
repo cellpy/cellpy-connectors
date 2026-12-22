@@ -54,8 +54,18 @@ class _FakeSession:
 def test_resolve_bearer_from_headers_and_env(monkeypatch):
     assert resolve_bearer({"authorization": "Bearer abc"}) == "abc"
     monkeypatch.setenv("BATBASE_MCP_TOKEN", "env-tok")
-    assert resolve_bearer({}) == "env-tok"
     assert resolve_bearer(None) == "env-tok"
+
+
+@pytest.mark.parametrize("headers", [{}, {"host": "x"}, {"authorization": "Bearer "}, {"authorization": "Basic a"}])
+def test_http_caller_without_a_token_does_not_act_as_the_server(monkeypatch, headers):
+    monkeypatch.setenv("BATBASE_MCP_TOKEN", "env-tok")
+    monkeypatch.setenv("CELLPY_BATBASE_CLIENT_ID", "id")
+    monkeypatch.setenv("CELLPY_BATBASE_CLIENT_SECRET", "secret")
+    with pytest.raises(McpAuthError, match="your own token"):
+        client_for(headers)
+    monkeypatch.setenv("BATBASE_MCP_SHARE_CREDENTIALS", "1")
+    assert resolve_bearer(headers) == "env-tok"
 
 
 def test_clamp_page_size():

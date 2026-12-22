@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cellpy-connectors"
-version = "0.8.0"
+version = "0.9.0"
 description = "Pluggable connectors for cellpy."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13"
@@ -40,6 +40,7 @@ cellpy = ["cellpy>=2.2.1"]
 # User MCP v0 (Streamable HTTP thin client). Keep out of the default install so
 # BatBase hosts that only need the connector CLI stay memory-light.
 mcp = [
+    "filelock>=3.20",
     "mcp>=2.0",
     "typing-extensions>=4.16",
     "uvicorn>=0.30",
@@ -68,6 +69,7 @@ batbase-mcp = "cellpy_connectors.batbase.mcp.__main__:main"
 [dependency-groups]
 dev = [
     "cellpy>=2.2.1",
+    "filelock>=3.20",
     "mcp>=2.0",
     "mypy==2.4.1",
     "pytest",

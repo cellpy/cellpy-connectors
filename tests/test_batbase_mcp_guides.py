@@ -76,7 +76,7 @@ def use(monkeypatch) -> Callable[[FakeClient], FakeClient]:
 
     def install(client: FakeClient) -> FakeClient:
         monkeypatch.setattr(common, "client_for", lambda headers=None, **kw: client)
-        monkeypatch.setattr(skills, "client_for", lambda headers=None, **kw: client)
+        monkeypatch.setattr(skills, "guide_client", lambda: client)
         return client
 
     return install

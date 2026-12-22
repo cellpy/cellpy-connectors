@@ -15,6 +15,7 @@ arguments).
 | ``BATBASE_MCP_PATH`` | ``mcp_path`` | ``/mcp`` |
 | ``BATBASE_MCP_TOKEN`` | ``mcp_token`` | ``CELLPY_BATBASE_TOKEN`` |
 | ``BATBASE_MCP_ALLOW_DRAFTS`` | ``mcp_allow_drafts`` | off (``1``/``true``/``yes`` turns on) |
+| ``BATBASE_MCP_SHARE_CREDENTIALS`` | ``mcp_share_credentials`` | off (``1``/``true``/``yes`` turns on) |
 | ``BATBASE_MCP_EXPORT_DIR`` | ``mcp_export_dir`` | ``~/batbase-exports`` |
 
 ``CELLPY_BATBASE_CLIENT_ID`` / ``CELLPY_BATBASE_CLIENT_SECRET`` are secrets:
@@ -41,6 +42,7 @@ MCP_PORT_ENV_VAR = "BATBASE_MCP_PORT"
 MCP_PATH_ENV_VAR = "BATBASE_MCP_PATH"
 MCP_TOKEN_ENV_VAR = "BATBASE_MCP_TOKEN"
 MCP_ALLOW_DRAFTS_ENV_VAR = "BATBASE_MCP_ALLOW_DRAFTS"
+MCP_SHARE_CREDENTIALS_ENV_VAR = "BATBASE_MCP_SHARE_CREDENTIALS"
 MCP_EXPORT_DIR_ENV_VAR = "BATBASE_MCP_EXPORT_DIR"
 DEFAULT_MCP_EXPORT_DIR = "~/batbase-exports"
 
@@ -50,12 +52,17 @@ __all__ = [
     "MCP_HOST_ENV_VAR",
     "MCP_PATH_ENV_VAR",
     "MCP_PORT_ENV_VAR",
+    "MCP_SHARE_CREDENTIALS_ENV_VAR",
     "MCP_TOKEN_ENV_VAR",
     "PATH_MAP_ENV_VAR",
     "TOKEN_ENV_VAR",
     "URL_ENV_VAR",
     "BatBaseSettings",
 ]
+
+
+def _is_on(value: str | None) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes")
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,7 @@ class BatBaseSettings:
     mcp_path: str = "/mcp"
     mcp_token: str | None = None
     mcp_allow_drafts: bool = False
+    mcp_share_credentials: bool = False
     mcp_export_dir: str = DEFAULT_MCP_EXPORT_DIR
 
     @classmethod
@@ -85,7 +93,8 @@ class BatBaseSettings:
             mcp_port=int(env.get(MCP_PORT_ENV_VAR, "8100")),
             mcp_path=env.get(MCP_PATH_ENV_VAR, "/mcp"),
             mcp_token=env.get(MCP_TOKEN_ENV_VAR) or token,
-            mcp_allow_drafts=(env.get(MCP_ALLOW_DRAFTS_ENV_VAR) or "").strip().lower() in ("1", "true", "yes"),
+            mcp_allow_drafts=_is_on(env.get(MCP_ALLOW_DRAFTS_ENV_VAR)),
+            mcp_share_credentials=_is_on(env.get(MCP_SHARE_CREDENTIALS_ENV_VAR)),
             mcp_export_dir=env.get(MCP_EXPORT_DIR_ENV_VAR) or DEFAULT_MCP_EXPORT_DIR,
         )
 

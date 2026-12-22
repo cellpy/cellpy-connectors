@@ -1,5 +1,18 @@
 # History
 
+## [0.9.0] - 2026-12-22
+
+* **Sign in with the browser**: `batbase-mcp --stdio` needs only `CELLPY_BATBASE_URL`. Without a
+  token or a client id and secret it opens BatBase's Allow page at the first question, and keeps
+  the sign-in in the system keyring, shared by the agents on the computer (#1485 in BatBase;
+  needs BatBase with ife-bat/batbase#1484). Credentials that are set are used first, as before.
+* `batbase-mcp login`, `batbase-mcp logout` and `batbase-mcp status`.
+* **Changed, over HTTP**: a call without a Bearer token is refused. Before, it used the server's
+  own credentials, so anyone who could reach the port acted as that user. Someone who runs the
+  HTTP server only for themselves can set `BATBASE_MCP_SHARE_CREDENTIALS=1`. stdio is unaffected.
+* Guides, skills and `llms.txt` are read without credentials; they are public pages in BatBase.
+* The `mcp` extra needs `filelock`.
+
 ## [0.8.0] - 2026-12-22
 
 * **`bb_export_dataset`**: writes one table along slurry, electrode sheet, electrode, cell and

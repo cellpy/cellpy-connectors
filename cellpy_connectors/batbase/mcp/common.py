@@ -49,7 +49,8 @@ def _headers(ctx: Context | None) -> dict[str, str] | None:
     if ctx is None:
         return None
     headers = ctx.headers
-    return dict(headers) if headers else None
+    # Empty headers still mean HTTP; None means stdio (see `client_for`).
+    return None if headers is None else dict(headers)
 
 
 def entity_id(row: JsonValue) -> JsonValue:

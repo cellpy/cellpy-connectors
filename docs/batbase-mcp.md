@@ -3,7 +3,7 @@
 Read-only MCP server that calls BatBase `/api/` through `BatBaseClient`. It
 runs over **stdio** (how Claude Desktop, Cursor and Claude Code start a local
 server) or **Streamable HTTP**. **Separate process**: never imports cellpy,
-never writes, no OAuth discovery yet (per-user Bearer / client-credentials).
+never changes a record. Users sign in with the browser, or set credentials.
 Besides the `bb_*` data tools it gives agents BatBase's how-to guides, as
 tools, resources and skills (#112).
 
@@ -21,9 +21,8 @@ Desktop and CLI clients start the server themselves and talk to it over
 stdin/stdout. With [uv](https://docs.astral.sh/uv/) installed, `uvx` fetches
 the package from PyPI on first use; nothing else to install.
 
-Get API credentials from BatBase first (its guide *Get API credentials*, at
-`/help/api-credentials/`). Use either a token (`BATBASE_MCP_TOKEN`) or a
-client id and secret (`CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET`).
+The BatBase address is the only setting. At the first question the browser
+opens BatBase's Allow page; see [Sign-in](#sign-in).
 
 **Claude Desktop** (`claude_desktop_config.json`) and **Cursor**
 (`~/.cursor/mcp.json` or `.cursor/mcp.json`) use the same block:
@@ -35,9 +34,7 @@ client id and secret (`CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET
       "command": "uvx",
       "args": ["--from", "cellpy-connectors[mcp]", "batbase-mcp", "--stdio"],
       "env": {
-        "CELLPY_BATBASE_URL": "https://batbase.example.org",
-        "CELLPY_BATBASE_CLIENT_ID": "…",
-        "CELLPY_BATBASE_CLIENT_SECRET": "…"
+        "CELLPY_BATBASE_URL": "https://batbase.example.org"
       }
     }
   }
@@ -49,7 +46,6 @@ client id and secret (`CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET
 ```bash
 claude mcp add batbase \
   -e CELLPY_BATBASE_URL=https://batbase.example.org \
-  -e CELLPY_BATBASE_CLIENT_ID=… -e CELLPY_BATBASE_CLIENT_SECRET=… \
   -- uvx --from "cellpy-connectors[mcp]" batbase-mcp --stdio
 ```
 
@@ -57,24 +53,45 @@ On `--stdio`, stdout carries the protocol and log lines go to stderr. Pin a
 version with `cellpy-connectors[mcp]==0.5.0` if you want upgrades to be a
 choice.
 
+### Sign-in
+
+Credentials are looked for in this order:
+
+1. a token: `BATBASE_MCP_TOKEN`, else `CELLPY_BATBASE_TOKEN`;
+2. a client id and secret: `CELLPY_BATBASE_CLIENT_ID` / `CELLPY_BATBASE_CLIENT_SECRET`, or the
+   ones stored by `cellpy connectors configure batbase`. For a computer without a browser, or a
+   BatBase older than ife-bat/batbase#1484;
+3. the browser. BatBase shows what the program may do, and the user presses **Allow**.
+
+A tool waits up to 45 seconds for the user. After that it asks the agent to try again when the
+user has finished; the page works for 5 minutes. The sign-in is kept in the system keyring, one
+entry per BatBase address and scope (`read`, or `read draft` with drafts on), and is shared by all
+agents on the computer. It ends after 30 days without use, with **Disconnect** on BatBase's API
+credentials page, or with `logout`. Without a keyring it lasts until the program stops.
+
+```bash
+export CELLPY_BATBASE_URL=https://batbase.example.org   # or --url
+batbase-mcp login      # sign in now; --allow-drafts to add drafts too
+batbase-mcp status     # who is signed in
+batbase-mcp logout     # end it here and in BatBase
+```
+
 ## Run as an HTTP server
 
 ```bash
-# Token already issued (preferred for remote clients that send Authorization):
 export CELLPY_BATBASE_URL=https://d1-odin-01.ad.ife.no:8500
-export BATBASE_MCP_TOKEN=…          # or CELLPY_BATBASE_TOKEN
 batbase-mcp --host 127.0.0.1 --port 8100
-
-# Or client-credentials (process fetches tokens itself):
-export CELLPY_BATBASE_CLIENT_ID=…
-export CELLPY_BATBASE_CLIENT_SECRET=…
-batbase-mcp
 ```
 
 Streamable HTTP endpoint: `http://127.0.0.1:8100/mcp` (path overridable with
-`--path` / `$BATBASE_MCP_PATH`). Clients that support HTTP MCP should send
+`--path` / `$BATBASE_MCP_PATH`). Clients must send
 `Authorization: Bearer <token>` on every request; that token is forwarded to
-BatBase and is the real permission boundary.
+BatBase and is the real permission boundary. A call without one is refused.
+The browser sign-in is not used over HTTP.
+
+`BATBASE_MCP_SHARE_CREDENTIALS=1` lets callers without a token act as the
+server's own user (`BATBASE_MCP_TOKEN`, or a client id and secret). Only for a
+server that nobody else can reach. Never on a shared host.
 
 Flags: `--stdio`, `--host`, `--port`, `--path`, `-v`. Env: `BATBASE_MCP_HOST`,
 `BATBASE_MCP_PORT`, `BATBASE_MCP_PATH`, `BATBASE_MCP_TOKEN`, plus the usual
@@ -143,7 +160,6 @@ stack). Example sketch:
     command: ["batbase-mcp", "--host", "0.0.0.0", "--port", "8100"]
     environment:
       CELLPY_BATBASE_URL: http://web:8000
-      BATBASE_MCP_TOKEN: ${BATBASE_MCP_TOKEN}
     ports:
       - "127.0.0.1:8100:8100"
     mem_limit: 256m

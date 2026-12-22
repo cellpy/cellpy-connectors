@@ -18,7 +18,7 @@ pytest.importorskip("mcp")
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from cellpy_connectors.batbase.mcp import common, tools_data
+from cellpy_connectors.batbase.mcp import common
 from cellpy_connectors.batbase.mcp.server import build_server
 from cellpy_connectors.batbase.mcp.session import PAGE_SIZE_MAX, McpAuthError, RateLimiter
 from cellpy_connectors.errors import ConnectorError
@@ -38,6 +38,7 @@ ALL_TOOLS = {
     "bb_list_readings",
     "bb_list_files",
     "bb_cellpy_status",
+    "bb_get_cycle_summary",
     "bb_summary_preview",
     "bb_search",
     "bb_lookup",
@@ -249,38 +250,6 @@ def test_cellpy_status_survives_run_api_errors(run):
     # The run detail is unavailable: the list row is used.
     listed = run(FakeClient({"test-processing-run": page({"id": 9, "status": "done"})}), "bb_cellpy_status", cell=7)
     assert listed["latest_run"]["status"] == "done"
-
-
-def test_summary_preview_slices_rows(run):
-    data = [{"cycle": i} for i in range(1, 101)]
-    answer = run(FakeClient({"test-experiment/3/summary": {"data": data}}), "bb_summary_preview", experiment=3, max_rows=999)
-    assert answer["row_count"] == 50 and answer["truncated"] is True and answer["total_rows"] == 100
-    small = run(FakeClient({"test-experiment/3/summary": {"data": data[:2]}}), "bb_summary_preview", experiment=3)
-    assert small["rows"] == data[:2] and small["truncated"] is False
-
-
-def test_summary_preview_polls_then_reads(run, monkeypatch):
-    monkeypatch.setattr(tools_data.time, "sleep", lambda seconds: None)
-    answers = iter([{"poll": "/api/x/summary/?request=abc"}, {"data": [{"cycle": 1}]}])
-    client = FakeClient({"test-experiment/3/summary": lambda params: next(answers)})
-    answer = run(client, "bb_summary_preview", experiment=3, columns="cycle", cycles="1-5")
-    assert answer["rows"] == [{"cycle": 1}]
-    assert client.calls[-1][1] == {"columns": "cycle", "cycles": "1-5", "request": "abc"}
-
-
-def test_summary_preview_still_pending_and_other_shapes(run, monkeypatch):
-    monkeypatch.setattr(tools_data.time, "sleep", lambda seconds: None)
-    pending = run(
-        FakeClient({"test-experiment/3/summary": {"poll": "/again", "status": "queued"}}),
-        "bb_summary_preview",
-        experiment=3,
-        poll_attempts=2,
-    )
-    assert pending == {"status": "queued", "poll": "/again", "note": "Still running on the cellpy worker; call again later."}
-    preview = run(FakeClient({"test-experiment/3/summary": {"columns": ["a"], "units": {}}}), "bb_summary_preview", experiment=3)
-    assert preview == {"test": 3, "preview": {"columns": ["a"], "units": {}}, "row_cap": 20}
-    other = run(FakeClient({"test-experiment/3/summary": ["x"]}), "bb_summary_preview", experiment=3)
-    assert other == {"test": 3, "payload": ["x"]}
 
 
 def test_search_routes_and_rejects_unknown_entities(run):

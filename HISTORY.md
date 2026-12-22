@@ -1,5 +1,15 @@
 # History
 
+## [0.7.0] - 2026-12-22
+
+* **`bb_get_cycle_summary`**: per-cycle summary of one test for agents, with default columns,
+  units, a row limit and a `request` handle while the cellpy worker reads
+  (ife-bat/batbase#1442).
+* `bb_summary_preview` is a deprecated alias of it. It looked for a `data` field that BatBase
+  never sends, so it returned the whole answer unshaped and without a row limit. Its
+  `poll_attempts` argument is gone.
+* `BatBaseClient.get_cycle_summary(test, ...)`.
+
 ## [0.6.0] - 2026-12-21
 
 * **Draft tools for agents** (off by default): with `BATBASE_MCP_ALLOW_DRAFTS=1` or

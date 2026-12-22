@@ -1,5 +1,12 @@
 # History
 
+## [0.8.1] - 2026-12-22
+
+* **`bb_cellpy_status` finds a cell's shared cellpy file** from any of its tests. BatBase can
+  keep one cellpy file per cell, registered on just one of the cell's tests, so asking about
+  another test, or only the cell, wrongly said there was none. Each entry in `cellpy_files`
+  now names the `test` that holds it, and `cell` is the cell that was searched (#117).
+
 ## [0.8.0] - 2026-12-22
 
 * **`bb_export_dataset`**: writes one table along slurry, electrode sheet, electrode, cell and

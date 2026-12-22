@@ -1002,5 +1002,109 @@
       "type": "object"
     },
     "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Columns that bb_export_dataset can write for one row level, with unit and description.\n\n``per``: what one row is: sheet, electrode, cell or test.\n",
+    "input_schema": {
+      "properties": {
+        "per": {
+          "default": "test",
+          "enum": [
+            "sheet",
+            "electrode",
+            "cell",
+            "test"
+          ],
+          "title": "Per",
+          "type": "string"
+        }
+      },
+      "title": "bb_dataset_columnsArguments",
+      "type": "object"
+    },
+    "name": "bb_dataset_columns",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_dataset_columnsDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false,
+      "title": null
+    },
+    "description": "Write joined slurry, sheet, electrode, cell and test data to a new CSV file on this computer.\n\nFor correlations across the chain, e.g. porosity against water content.\n``per``: what one row is: sheet, electrode, cell or test. Take the level\nof the coarsest thing you compare, so nothing is counted twice.\n``project``: project id. ``columns``: comma-separated names from\nbb_dataset_columns; default all. ``filename``: a plain name, no folder.\nNever overwrites: a taken name gets a number.\nReturns ``path``, ``row_count``, ``units``, ``empty_columns`` and the\n``first_rows``. An empty value means not recorded, or no access (then\nthe part is in the column hidden_parts); it never means zero.\n",
+    "input_schema": {
+      "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filename"
+        },
+        "per": {
+          "default": "test",
+          "enum": [
+            "sheet",
+            "electrode",
+            "cell",
+            "test"
+          ],
+          "title": "Per",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        }
+      },
+      "title": "bb_export_datasetArguments",
+      "type": "object"
+    },
+    "name": "bb_export_dataset",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_export_datasetDictOutput",
+      "type": "object"
+    },
+    "title": null
   }
 ]

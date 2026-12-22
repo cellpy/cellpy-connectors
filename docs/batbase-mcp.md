@@ -82,7 +82,8 @@ Flags: `--stdio`, `--host`, `--port`, `--path`, `-v`. Env: `BATBASE_MCP_HOST`,
 
 ## Safety
 
-- All tools carry `readOnlyHint` / non-destructive annotations (advisory only).
+- The data tools carry `readOnlyHint` (advisory only). `bb_export_dataset` writes a new local file
+  and the draft tools create records, so those are marked as not read-only.
 - Page size ≤ 50; summary preview rows ≤ 50.
 - Rate limit: 60 tool calls / minute / token (process-local).
 - Audit log line per call (tool, arg hash, row count, latency) — no secrets.
@@ -164,7 +165,7 @@ falls back to the project list on older BatBase), `bb_list_projects`,
 serial number or scanned URL to records; needs BatBase `/api/lookup/`),
 `bb_search`, `bb_search_guides`, `bb_get_guide`.
 
-No create/update/delete tools.
+No create/update/delete tools for BatBase records (drafts, below, are opt-in).
 
 ### Cycle summary
 
@@ -181,6 +182,20 @@ summary from its `.cellpy` file, through BatBase's cellpy worker.
 - A question BatBase can't answer comes back as `error`, with `retryable: true` for a timeout.
 
 `bb_summary_preview` is a deprecated alias (removed in 1.0).
+
+### Joined export (stdio only)
+
+For questions across the chain, such as porosity against the water content of the slurry.
+
+- `bb_dataset_columns(per)` lists the columns with unit and description.
+- `bb_export_dataset(per, project, columns, filename)` writes a new CSV file on your computer and
+  returns its path, row count, units, the columns that are empty throughout and the first 5 rows.
+
+`per` says what one row is: `sheet`, `electrode`, `cell` or `test` (default). Files go to
+`~/batbase-exports`, or the folder in `BATBASE_MCP_EXPORT_DIR`. `filename` is a plain name; a name
+that is taken gets a number, so nothing is overwritten. Text that a spreadsheet would run as a
+formula gets a leading `'`. An empty value means not recorded or, when the part is named in
+`hidden_parts`, no access. Needs BatBase with `/api/dataset/` (ife-bat/batbase#1443).
 
 ## Create records awaiting review (drafts)
 

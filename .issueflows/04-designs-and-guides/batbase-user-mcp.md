@@ -50,5 +50,13 @@ error is returned as data (`ok: false`, index, field errors) so the agent can fi
 403 explains the scope. Rejected: on whenever the token has `draft` (an existing install would
 gain write tools silently).
 
+**Joined export (0.8.0, BatBase #1443):** `tools_dataset` adds `bb_dataset_columns` and
+`bb_export_dataset` over BatBase's `/api/dataset/`. The table goes to a new CSV file in
+`BATBASE_MCP_EXPORT_DIR`, because hundreds of rows with dozens of columns do not fit an agent's
+context, and the agent analyses the file with code. Registered with `--stdio` only
+(`build_server(local_files=True)`): on a shared HTTP server the file would land on the server.
+Never overwrites; a plain file name only. Rejected: returning the rows (too large), an MCP
+resource link (few clients can read one from code).
+
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).

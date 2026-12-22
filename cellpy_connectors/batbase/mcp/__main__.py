@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.allow_drafts:
         # The session reads this to ask BatBase for a "read draft" token.
         os.environ[MCP_ALLOW_DRAFTS_ENV_VAR] = "1"
-    server = build_server(allow_drafts=args.allow_drafts)
+    server = build_server(allow_drafts=args.allow_drafts, local_files=args.stdio)
     import asyncio
 
     if args.stdio:

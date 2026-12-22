@@ -124,6 +124,7 @@ also take `0`, `false` and `no`.
 | `BATBASE_MCP_HOST` / `BATBASE_MCP_PORT` / `BATBASE_MCP_PATH` | `127.0.0.1` / `8100` / `/mcp` | Where `batbase-mcp` listens |
 | `BATBASE_MCP_TOKEN` | `CELLPY_BATBASE_TOKEN` | Fallback bearer token when a request has none |
 | `BATBASE_MCP_ALLOW_DRAFTS` | off | `1` adds the tools that create new records awaiting review (asks BatBase for a `read draft` token) |
+| `BATBASE_MCP_EXPORT_DIR` | `~/batbase-exports` | where `bb_export_dataset` writes its CSV files (`--stdio` only) |
 
 ## BatBase
 

@@ -40,11 +40,14 @@ Rules:
 """
 
 
-def build_server(allow_drafts: bool | None = None) -> MCPServer:
+def build_server(allow_drafts: bool | None = None, *, local_files: bool = False) -> MCPServer:
     """Return an ``MCPServer`` with every User MCP tool registered.
 
     ``allow_drafts`` (default: ``BATBASE_MCP_ALLOW_DRAFTS``) adds the tools that
     create records awaiting review (`tools_drafts`, BatBase #1440).
+    ``local_files`` adds the tools that write a file on this computer
+    (`tools_dataset`, BatBase #1443): only for a server the user's own client
+    started, so on stdio.
     """
     from mcp.server import MCPServer
 
@@ -61,8 +64,14 @@ def build_server(allow_drafts: bool | None = None) -> MCPServer:
             "- No tool writes, edits or deletes.",
             "- No tool edits or deletes. Only the draft tools below create records.",
         ) + "\n" + tools_drafts.INSTRUCTIONS
+    if local_files:
+        from cellpy_connectors.batbase.mcp import tools_dataset
+
+        instructions += "\n" + tools_dataset.INSTRUCTIONS
     server = MCPServer(name="batbase", instructions=instructions, extensions=[GuidesSkillsExtension()])
     tools.register(server)
+    if local_files:
+        tools_dataset.register_dataset_tools(server)
     if allow_drafts:
         tools_drafts.register_draft_tools(server)
     register_guide_resources(server)

@@ -15,6 +15,7 @@ arguments).
 | ``BATBASE_MCP_PATH`` | ``mcp_path`` | ``/mcp`` |
 | ``BATBASE_MCP_TOKEN`` | ``mcp_token`` | ``CELLPY_BATBASE_TOKEN`` |
 | ``BATBASE_MCP_ALLOW_DRAFTS`` | ``mcp_allow_drafts`` | off (``1``/``true``/``yes`` turns on) |
+| ``BATBASE_MCP_EXPORT_DIR`` | ``mcp_export_dir`` | ``~/batbase-exports`` |
 
 ``CELLPY_BATBASE_CLIENT_ID`` / ``CELLPY_BATBASE_CLIENT_SECRET`` are secrets:
 `cellpy_connectors.credentials.resolve_secret` reads them (argument, then
@@ -40,9 +41,12 @@ MCP_PORT_ENV_VAR = "BATBASE_MCP_PORT"
 MCP_PATH_ENV_VAR = "BATBASE_MCP_PATH"
 MCP_TOKEN_ENV_VAR = "BATBASE_MCP_TOKEN"
 MCP_ALLOW_DRAFTS_ENV_VAR = "BATBASE_MCP_ALLOW_DRAFTS"
+MCP_EXPORT_DIR_ENV_VAR = "BATBASE_MCP_EXPORT_DIR"
+DEFAULT_MCP_EXPORT_DIR = "~/batbase-exports"
 
 __all__ = [
     "DEFAULT_URL",
+    "MCP_EXPORT_DIR_ENV_VAR",
     "MCP_HOST_ENV_VAR",
     "MCP_PATH_ENV_VAR",
     "MCP_PORT_ENV_VAR",
@@ -66,6 +70,7 @@ class BatBaseSettings:
     mcp_path: str = "/mcp"
     mcp_token: str | None = None
     mcp_allow_drafts: bool = False
+    mcp_export_dir: str = DEFAULT_MCP_EXPORT_DIR
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> BatBaseSettings:
@@ -81,6 +86,7 @@ class BatBaseSettings:
             mcp_path=env.get(MCP_PATH_ENV_VAR, "/mcp"),
             mcp_token=env.get(MCP_TOKEN_ENV_VAR) or token,
             mcp_allow_drafts=(env.get(MCP_ALLOW_DRAFTS_ENV_VAR) or "").strip().lower() in ("1", "true", "yes"),
+            mcp_export_dir=env.get(MCP_EXPORT_DIR_ENV_VAR) or DEFAULT_MCP_EXPORT_DIR,
         )
 
     def path_map(self, option: str | None = None) -> list[tuple[str, str]]:

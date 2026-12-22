@@ -1,5 +1,13 @@
 # History
 
+## [0.8.0] - 2026-12-22
+
+* **`bb_export_dataset`**: writes one table along slurry, electrode sheet, electrode, cell and
+  test to a CSV file, for correlations across the chain. `per` chooses what one row is;
+  `bb_dataset_columns` lists the columns (BatBase's `/api/dataset/`, ife-bat/batbase#1443).
+  Files go to `BATBASE_MCP_EXPORT_DIR` (default `~/batbase-exports`) and are never overwritten.
+  Both tools exist only with `batbase-mcp --stdio`.
+
 ## [0.7.0] - 2026-12-22
 
 * **`bb_get_cycle_summary`**: per-cycle summary of one test for agents, with default columns,

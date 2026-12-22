@@ -1,6 +1,6 @@
 """Snapshot of the BatBase MCP tools as clients see them (#55).
 
-For every tool of `build_server()`, in registration order: name, title,
+For every tool of `build_server(local_files=True)` (what ``--stdio`` offers), in registration order: name, title,
 description, input and output schemas, and annotations. The snapshot was
 taken before ``tools.py`` was split into modules per tool area; a difference
 here is a change MCP clients would see. To add a tool on purpose, regenerate with
@@ -24,7 +24,7 @@ def _tools() -> list[dict[str, Any]]:
     from cellpy_connectors.batbase.mcp.server import build_server
 
     out = []
-    for tool in asyncio.run(build_server().list_tools()):
+    for tool in asyncio.run(build_server(local_files=True).list_tools()):
         out.append(
             {
                 "name": tool.name,

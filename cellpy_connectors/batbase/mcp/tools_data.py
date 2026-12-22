@@ -106,21 +106,17 @@ def _add_bb_cellpy_status(server: MCPServer) -> None:
         experiment: int | None = None,
         cell: int | None = None,
     ) -> dict[str, Any]:
-        """Whether a cellpy file pointer exists and the latest ProcessingRun outcome."""
+        """Whether the cell has a cellpy file, which test holds it, and the latest ProcessingRun outcome.
+
+        BatBase can keep one cellpy file per cell, registered on just one of the
+        cell's tests, so files are looked up on every test of the cell. Each
+        file names the test that holds it.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             if experiment is None and cell is None:
                 return {"error": "Pass experiment and/or cell."}
-            files: list[Any] = []
-            if experiment is not None:
-                files, _ = list_page(
-                    client,
-                    "test-data-file",
-                    page=1,
-                    page_size=20,
-                    experiment=experiment,
-                    kind="cellpy",
-                )
+            files, file_cell = _cellpy_files_of_cell(client, experiment, cell)
             runs_filters: dict[str, Any] = {}
             if experiment is not None:
                 runs_filters["experiment"] = experiment
@@ -148,9 +144,9 @@ def _add_bb_cellpy_status(server: MCPServer) -> None:
             source = detail or latest or {}
             return {
                 "experiment": experiment,
-                "cell": cell,
-                "has_cellpy_file": any(str(f.get("kind")) == "cellpy" for f in files),
-                "cellpy_files": [{"id": f.get("id"), "uri": f.get("uri")} for f in files],
+                "cell": file_cell,
+                "has_cellpy_file": bool(files),
+                "cellpy_files": files,
                 "latest_run": (
                     {
                         "id": source.get("id"),
@@ -171,3 +167,35 @@ def _add_bb_cellpy_status(server: MCPServer) -> None:
             {"experiment": experiment, "cell": cell},
             call,
         )
+
+
+def _cellpy_files_of_cell(
+    client: BatBaseClient, experiment: int | None, cell: int | None
+) -> tuple[list[dict[str, Any]], Any]:
+    """Cellpy file pointers on any test of the cell, each with the test that holds it.
+
+    With only ``experiment``, its cell is read from the test first. A test with
+    no cell gives that test's own files. Returns ``(files, cell)``.
+    """
+    if cell is None:
+        row = client.get(f"test-experiment/{experiment}")
+        cell = row.get("device")
+        if cell is None:
+            return _cellpy_files([row]), None
+    tests: list[Any] = []
+    page = 1
+    while True:
+        rows, meta = list_page(client, "test-experiment", page=page, page_size=PAGE_SIZE_MAX, cell=cell)
+        tests.extend(rows)
+        if not meta["next"] or not rows:
+            return _cellpy_files(tests), cell
+        page += 1
+
+
+def _cellpy_files(tests: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {"id": f.get("id"), "uri": f.get("uri"), "test": entity_id(t)}
+        for t in tests
+        for f in (t.get("files") or [])
+        if str(f.get("kind")) == "cellpy"
+    ]

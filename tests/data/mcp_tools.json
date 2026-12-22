@@ -557,7 +557,7 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Whether a cellpy file pointer exists and the latest ProcessingRun outcome.",
+    "description": "Whether the cell has a cellpy file, which test holds it, and the latest ProcessingRun outcome.\n\nBatBase can keep one cellpy file per cell, registered on just one of the\ncell's tests, so files are looked up on every test of the cell. Each\nfile names the test that holds it.\n",
     "input_schema": {
       "properties": {
         "cell": {

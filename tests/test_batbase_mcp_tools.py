@@ -226,29 +226,90 @@ def test_page_size_is_clamped(run, asked, expected):
     assert answer["next"] is True
 
 
+def _test_row(test_id: int, cell: int | None, *files: dict[str, Any]) -> dict[str, Any]:
+    return {"id": test_id, "device": cell, "files": list(files)}
+
+
+CELLPY = {"id": 1, "kind": "cellpy", "uri": "smb://x/c.cellpy"}
+RAW = {"id": 2, "kind": "raw", "uri": "smb://x/r.res"}
+
+
 def test_cellpy_status(run):
     assert run(FakeClient({}), "bb_cellpy_status") == {"error": "Pass experiment and/or cell."}
     client = FakeClient(
         {
-            "test-data-file": page({"id": 1, "kind": "cellpy", "uri": "smb://x/c.cellpy"}),
+            "test-experiment": page(_test_row(3, 7, RAW), _test_row(4, 7, CELLPY)),
             "test-processing-run": page({"id": 9, "status": "running"}),
             "test-processing-run/9": {"id": 9, "status": "failed", "error": "boom", "updated_at": "t", "tests": [3]},
         }
     )
     answer = run(client, "bb_cellpy_status", experiment=3, cell=7)
     assert answer["has_cellpy_file"] is True
-    assert answer["cellpy_files"] == [{"id": 1, "uri": "smb://x/c.cellpy"}]
+    assert answer["cellpy_files"] == [{"id": 1, "uri": "smb://x/c.cellpy", "test": 4}]
     assert answer["latest_run"] == {"id": 9, "status": "failed", "error": "boom", "updated_at": "t", "tests": [3]}
     assert answer["processing_run_api_error"] is None
+    assert ("test-experiment", {"page": 1, "cell": 7}) in client.calls
     assert ("test-processing-run", {"page": 1, "experiment": 3, "cell": 7}) in client.calls
 
 
+def test_cellpy_status_finds_the_cells_file_on_a_sibling_test(run):
+    # Odin, 2026-12-22: test 33833 said "no cellpy file", but its cell's file is registered on test 33162.
+    client = FakeClient(
+        {
+            "test-experiment/33833": _test_row(33833, 4149, RAW),
+            "test-experiment": page(_test_row(33162, 4149, CELLPY), _test_row(33833, 4149, RAW)),
+            "test-processing-run": page(),
+        }
+    )
+    answer = run(client, "bb_cellpy_status", experiment=33833)
+    assert answer["has_cellpy_file"] is True
+    assert answer["cell"] == 4149
+    assert answer["cellpy_files"] == [{"id": 1, "uri": "smb://x/c.cellpy", "test": 33162}]
+    assert ("test-experiment", {"page": 1, "cell": 4149}) in client.calls
+
+
+def test_cellpy_status_with_only_a_cell_looks_for_files(run):
+    client = FakeClient({"test-experiment": page(_test_row(33162, 4149, CELLPY)), "test-processing-run": page()})
+    answer = run(client, "bb_cellpy_status", cell=4149)
+    assert answer["has_cellpy_file"] is True
+    assert answer["cellpy_files"][0]["test"] == 33162
+
+
+def test_cellpy_status_test_without_a_cell_uses_its_own_files(run):
+    client = FakeClient({"test-experiment/5": _test_row(5, None, CELLPY), "test-processing-run": page()})
+    answer = run(client, "bb_cellpy_status", experiment=5)
+    assert answer["cell"] is None
+    assert answer["cellpy_files"] == [{"id": 1, "uri": "smb://x/c.cellpy", "test": 5}]
+    assert [endpoint for endpoint, _ in client.calls].count("test-experiment") == 0
+
+
+def test_cellpy_status_reads_every_page_of_the_cells_tests(run):
+    rows = [_test_row(i, 7) for i in range(60)] + [_test_row(60, 7, CELLPY)]
+
+    def tests(params):
+        start = (params["page"] - 1) * common.BATBASE_API_PAGE_SIZE
+        chunk = rows[start : start + common.BATBASE_API_PAGE_SIZE]
+        return page(*chunk, count=len(rows), nxt="more" if start + len(chunk) < len(rows) else None)
+
+    answer = run(FakeClient({"test-experiment": tests, "test-processing-run": page()}), "bb_cellpy_status", cell=7)
+    assert answer["cellpy_files"] == [{"id": 1, "uri": "smb://x/c.cellpy", "test": 60}]
+
+
 def test_cellpy_status_survives_run_api_errors(run):
-    no_runs = run(FakeClient({"test-processing-run": ConnectorError("HTTP 500 from runs", status_code=500)}), "bb_cellpy_status", cell=7)
+    no_files = page(_test_row(3, 7))
+    no_runs = run(
+        FakeClient({"test-experiment": no_files, "test-processing-run": ConnectorError("HTTP 500 from runs", status_code=500)}),
+        "bb_cellpy_status",
+        cell=7,
+    )
     assert no_runs["latest_run"] is None and no_runs["processing_run_api_error"] == "HTTP 500 from runs"
     assert no_runs["has_cellpy_file"] is False
     # The run detail is unavailable: the list row is used.
-    listed = run(FakeClient({"test-processing-run": page({"id": 9, "status": "done"})}), "bb_cellpy_status", cell=7)
+    listed = run(
+        FakeClient({"test-experiment": no_files, "test-processing-run": page({"id": 9, "status": "done"})}),
+        "bb_cellpy_status",
+        cell=7,
+    )
     assert listed["latest_run"]["status"] == "done"
 
 

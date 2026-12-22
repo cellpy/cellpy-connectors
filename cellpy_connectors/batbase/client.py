@@ -306,6 +306,30 @@ class BatBaseClient(ApiClientBase):
         except ValueError as exc:
             raise ConnectorError(f"Non-JSON response from {response.url}") from exc
 
+    def get_cycle_summary(self, test: int, **params: Any) -> tuple[int, dict[str, Any]]:
+        """GET ``test-experiment/<id>/summary/``: ``(HTTP status, body)``.
+
+        200 has the rows and 202 a ``poll`` URL. 400 and 503 are returned, not
+        raised, because their body says what to do (no .cellpy file, a bad
+        column, a read to try again); other errors raise as in `request`.
+        """
+        url = self.url_for(api_path(f"test-experiment/{test}/summary"))
+        kwargs: dict[str, Any] = {"params": params or None, "timeout": self.timeout}
+        response = self._send("GET", url, {}, kwargs)
+        if response.status_code == 401 and self.refresh_auth():
+            response = self._send("GET", url, {}, kwargs)
+        if response.status_code not in (400, 503):
+            self.raise_for_status(response, "GET", url)
+        try:
+            body = response.json()
+        except ValueError as exc:
+            # A 503 page from a proxy, for example: report the status.
+            self.raise_for_status(response, "GET", url)
+            raise ConnectorError(f"Non-JSON response from {response.url}") from exc
+        if not isinstance(body, dict):
+            raise ConnectorError(f"Unexpected response from {response.url}")
+        return response.status_code, body
+
     def get_all(self, endpoint: str, **params: Any) -> list[Any]:
         """GET every row of a list endpoint, following DRF pagination."""
         return list(self.iter_rows(endpoint, **params))

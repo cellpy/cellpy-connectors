@@ -604,7 +604,78 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Poll ``/api/test-experiment/<id>/summary/``; return a capped slice.\n\nNever loads raw cycler series into this process. ``max_rows`` ≤ 50.\n",
+    "description": "Per-cycle summary of one test (capacities, coulombic efficiency) from its .cellpy file.\n\n``columns``: comma-separated names; default cycle, discharge_capacity,\ncharge_capacity, coulombic_efficiency; ``all`` adds the other\nstandard ones (e.g. capacity_retention). A column missing in the file is\nnull, with a line in ``warnings``.\n``cycles``: e.g. ``1-50,100``. ``max_rows`` ≤ 1000.\nEach row is a list in the order of ``columns``; see ``units``.\n``first_cycle`` and ``last_cycle`` cover all ``total_rows``, also when\n``truncated``. If the answer has ``request`` instead of rows, cellpy is\nstill reading: call again with the same arguments plus that ``request``.\n",
+    "input_schema": {
+      "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "cycles": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cycles"
+        },
+        "max_rows": {
+          "default": 200,
+          "title": "Max Rows",
+          "type": "integer"
+        },
+        "request": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Request"
+        },
+        "test": {
+          "title": "Test",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "test"
+      ],
+      "title": "bb_get_cycle_summaryArguments",
+      "type": "object"
+    },
+    "name": "bb_get_cycle_summary",
+    "output_schema": {
+      "additionalProperties": true,
+      "title": "bb_get_cycle_summaryDictOutput",
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Deprecated: use ``bb_get_cycle_summary``, which gives the same answer.",
     "input_schema": {
       "properties": {
         "columns": {
@@ -638,11 +709,6 @@
         "max_rows": {
           "default": 20,
           "title": "Max Rows",
-          "type": "integer"
-        },
-        "poll_attempts": {
-          "default": 5,
-          "title": "Poll Attempts",
           "type": "integer"
         }
       },

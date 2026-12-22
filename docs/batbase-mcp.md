@@ -160,11 +160,27 @@ falls back to the project list on older BatBase), `bb_list_projects`,
 `bb_get_cell`, `bb_list_tests` (cell, project, batch, campaign), `bb_get_test`,
 `bb_list_protocols`, `bb_get_protocol`, `bb_list_slurries`, `bb_get_slurry`,
 `bb_list_readings`, `bb_list_files`, `bb_cellpy_status` (needs BatBase
-`/api/test-processing-run/`), `bb_summary_preview`, `bb_lookup` (a code, name,
+`/api/test-processing-run/`), `bb_get_cycle_summary` (see below), `bb_lookup` (a code, name,
 serial number or scanned URL to records; needs BatBase `/api/lookup/`),
 `bb_search`, `bb_search_guides`, `bb_get_guide`.
 
 No create/update/delete tools.
+
+### Cycle summary
+
+`bb_get_cycle_summary(test, columns, cycles, max_rows, request)` reads one test's per-cycle
+summary from its `.cellpy` file, through BatBase's cellpy worker.
+
+- Default columns: `cycle`, `discharge_capacity`, `charge_capacity`, `coulombic_efficiency`.
+  `columns="all"` adds the other standard ones, such as `capacity_retention`; other cellpy columns
+  can be asked for by name. A column the file lacks is null, with a line in `warnings`. `cycles` takes numbers and ranges (`1-50,100`).
+- Rows are lists in the order of `columns`, with `units` beside them. At most `max_rows`
+  (default 200, limit 1000) are returned; `total_rows` and `truncated` tell if there are more.
+- One call waits up to 8 s for the worker. After that it returns `status` and `request`;
+  call again with the same arguments plus `request`.
+- A question BatBase can't answer comes back as `error`, with `retryable: true` for a timeout.
+
+`bb_summary_preview` is a deprecated alias (removed in 1.0).
 
 ## Create records awaiting review (drafts)
 

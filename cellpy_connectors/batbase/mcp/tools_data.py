@@ -1,15 +1,13 @@
-"""BatBase MCP tools: results and data: readings, file pointers, cellpy status, summary preview."""
+"""BatBase MCP tools: results and data: readings, file pointers, cellpy status."""
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlparse
 
 from mcp.server.mcpserver import Context
 
 from cellpy_connectors.batbase.mcp.common import READ_ONLY, entity_id, list_page, run_tool
-from cellpy_connectors.batbase.mcp.session import PAGE_SIZE_MAX, SUMMARY_MAX_ROWS
+from cellpy_connectors.batbase.mcp.session import PAGE_SIZE_MAX
 from cellpy_connectors.errors import ConnectorError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -19,11 +17,10 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def register_data_tools(server: MCPServer) -> None:
-    """Register ``bb_list_readings``, ``bb_list_files``, ``bb_cellpy_status``, ``bb_summary_preview``, in this order."""
+    """Register ``bb_list_readings``, ``bb_list_files``, ``bb_cellpy_status``, in this order."""
     _add_bb_list_readings(server)
     _add_bb_list_files(server)
     _add_bb_cellpy_status(server)
-    _add_bb_summary_preview(server)
 
 
 def _add_bb_list_readings(server: MCPServer) -> None:
@@ -172,69 +169,5 @@ def _add_bb_cellpy_status(server: MCPServer) -> None:
             "bb_cellpy_status",
             ctx,
             {"experiment": experiment, "cell": cell},
-            call,
-        )
-
-
-def _add_bb_summary_preview(server: MCPServer) -> None:
-    @server.tool(annotations=READ_ONLY)
-    def bb_summary_preview(
-        ctx: Context,
-        experiment: int,
-        columns: str | None = None,
-        cycles: str | None = None,
-        max_rows: int = 20,
-        poll_attempts: int = 5,
-    ) -> dict[str, Any]:
-        """Poll ``/api/test-experiment/<id>/summary/``; return a capped slice.
-
-        Never loads raw cycler series into this process. ``max_rows`` ≤ 50.
-        """
-
-        def call(client: BatBaseClient) -> dict[str, Any]:
-            rows_cap = min(max(1, int(max_rows)), SUMMARY_MAX_ROWS)
-            params: dict[str, Any] = {}
-            if columns:
-                params["columns"] = columns
-            if cycles:
-                params["cycles"] = cycles
-            path = f"test-experiment/{experiment}/summary"
-            attempt = 0
-            payload = client.get(path, **params)
-            while isinstance(payload, dict) and payload.get("poll") and attempt < max(0, poll_attempts - 1):
-                attempt += 1
-                time.sleep(min(2.0, 0.5 * attempt))
-                poll = payload.get("poll") or ""
-                if "request=" in poll:
-                    parsed = urlparse(poll)
-                    req = next(iter(parse_qs(parsed.query).get("request", [])), None)
-                    if req:
-                        params = {**params, "request": req}
-                payload = client.get(path, **params)
-            if isinstance(payload, dict) and payload.get("poll"):
-                return {
-                    "status": payload.get("status") or "pending",
-                    "poll": payload.get("poll"),
-                    "note": "Still running on the cellpy worker; call again later.",
-                }
-            data = payload.get("data") if isinstance(payload, dict) else None
-            if isinstance(data, list):
-                sliced = data[:rows_cap]
-                return {
-                    "test": experiment,
-                    "rows": sliced,
-                    "row_count": len(sliced),
-                    "truncated": len(data) > rows_cap,
-                    "total_rows": len(data),
-                }
-            if isinstance(payload, dict):
-                preview = {k: payload[k] for k in list(payload)[:20]}
-                return {"test": experiment, "preview": preview, "row_cap": rows_cap}
-            return {"test": experiment, "payload": payload}
-
-        return run_tool(
-            "bb_summary_preview",
-            ctx,
-            {"experiment": experiment, "columns": columns, "cycles": cycles},
             call,
         )

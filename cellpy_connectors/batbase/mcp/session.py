@@ -18,7 +18,6 @@ logger = logging.getLogger("cellpy_connectors.batbase.mcp")
 
 TOKEN_ENV = MCP_TOKEN_ENV_VAR
 PAGE_SIZE_MAX = 50
-SUMMARY_MAX_ROWS = 50
 RATE_LIMIT_PER_MINUTE = 60
 
 

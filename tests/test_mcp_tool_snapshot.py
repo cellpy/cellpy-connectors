@@ -5,6 +5,9 @@ description, input and output schemas, and annotations. The snapshot was
 taken before ``tools.py`` was split into modules per tool area; a difference
 here is a change MCP clients would see. To add a tool on purpose, regenerate with
 ``uv run python -m tests.test_mcp_tool_snapshot --regen`` and review the diff.
+
+Schema titles are left out: mcp up to 2.3 generates them from the names
+(``"title": "Page Size"``) and mcp 2.4 does not, so they say nothing about our tools.
 """
 
 from __future__ import annotations
@@ -20,6 +23,19 @@ import pytest
 SNAPSHOT = Path(__file__).parent / "data" / "mcp_tools.json"
 
 
+def _without_titles(schema: Any) -> Any:
+    """``schema`` without its ``title`` keywords; a property called ``title`` (a dict) stays."""
+    if isinstance(schema, dict):
+        return {
+            key: _without_titles(value)
+            for key, value in schema.items()
+            if not (key == "title" and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_without_titles(item) for item in schema]
+    return schema
+
+
 def _tools() -> list[dict[str, Any]]:
     from cellpy_connectors.batbase.mcp.server import build_server
 
@@ -30,8 +46,8 @@ def _tools() -> list[dict[str, Any]]:
                 "name": tool.name,
                 "title": tool.title,
                 "description": tool.description,
-                "input_schema": tool.input_schema,
-                "output_schema": tool.output_schema,
+                "input_schema": _without_titles(tool.input_schema),
+                "output_schema": _without_titles(tool.output_schema),
                 "annotations": tool.annotations.model_dump(mode="json") if tool.annotations else None,
             }
         )

@@ -176,6 +176,34 @@ def peek_manifest(path: Path) -> dict[str, Any]:
     return payload
 
 
+def files_read_request(
+    what: str,
+    columns: str | None,
+    cycles: str | None,
+    retention_ref: int | None,
+    max_rows: int | None,
+    path_map: list[tuple[str, str]],
+) -> ReadRequest:
+    """The `ReadRequest` of ``read --files`` and of the read service (#123); a bad option raises ValueError."""
+    from cellpy_connectors.processing.read import ReadRequest
+    from cellpy_connectors.processing.read_options import (
+        parse_cycle_values,
+        parse_cycles,
+        parse_files_columns,
+        parse_max_rows,
+    )
+
+    return ReadRequest(
+        what=what,
+        columns=parse_files_columns(columns),
+        cycles=parse_cycles(cycles),
+        cycle_values=parse_cycle_values(cycles),
+        retention_ref=retention_ref,
+        max_rows=None if max_rows is None else parse_max_rows(max_rows),
+        path_map=path_map,
+    )
+
+
 def read_files_map(
     files_json: str,
     what: str,
@@ -189,35 +217,17 @@ def read_files_map(
     """``read --files``: BatBase's worker shape (row-oriented JSON, no API call). Returns the failures."""
     from cellpy_connectors.batbase.formats import FilesRowsLayout, files_row_json
     from cellpy_connectors.batbase.worker_input import load_files_map
-    from cellpy_connectors.processing.read import ReadInput, ReadRequest, read_cellpy
-    from cellpy_connectors.processing.read_options import (
-        parse_cycle_values,
-        parse_cycles,
-        parse_files_columns,
-        parse_max_rows,
-    )
+    from cellpy_connectors.processing.read import ReadInput, read_cellpy
 
     try:
-        chosen = parse_files_columns(columns)
-        chosen_cycles = parse_cycles(cycles)
-        chosen_cycle_values = parse_cycle_values(cycles)
-        row_cap = None if max_rows is None else parse_max_rows(max_rows)
         targets = load_files_map(files_json)
+        # Path map is unused for legacy path-only maps. When raw_uris are present,
+        # resolve URIs the same way checkup readings_tests does; basename matching
+        # still works without a map.
+        mapping = path_map_option(path_map) if any(target.raw_uris for target in targets) else []
+        request = files_read_request(what, columns, cycles, retention_ref, max_rows, mapping)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    # Path map is unused for legacy path-only maps. When raw_uris are present,
-    # resolve URIs the same way checkup readings_tests does; basename matching
-    # still works without a map.
-    mapping = path_map_option(path_map) if any(target.raw_uris for target in targets) else []
-    request = ReadRequest(
-        what=what,
-        columns=chosen,
-        cycles=chosen_cycles,
-        cycle_values=chosen_cycle_values,
-        retention_ref=retention_ref,
-        max_rows=row_cap,
-        path_map=mapping,
-    )
     emit = emitter(as_json, to_json=files_row_json)
     layout = FilesRowsLayout()
     failed = 0

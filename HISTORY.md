@@ -1,5 +1,13 @@
 # History
 
+## Unreleased
+
+* **`batbase serve-reads`**: a read service that stays running. It imports cellpy once and answers
+  the same questions as `read --files` over a Unix socket or loopback port, one at a time, with
+  loaded files cached by path and modification time. It refuses steps of large files and stops
+  above a memory limit so systemd can restart it; the caller then reads the old way. BatBase uses
+  it to skip the queue and the new process per read (#123, ife-bat/batbase#1516).
+
 ## [0.10.0] - 2026-12-22
 
 * **One-click extension for Claude Desktop on Windows**: each release has a `batbase.mcpb` file.

@@ -7,7 +7,7 @@ and builds the settings; `run_process` processes each test and prints one line
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +33,7 @@ class ProcessPlan:
     names: ReadingNames | None
     settings: ProcessSettings
     as_json: bool
+    rpt_recipes: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
     @property
     def dry_run(self) -> bool:
@@ -57,6 +58,7 @@ def plan_process(
     cellpy_targets: str | None,
     cellpy_root: str | None,
     as_json: bool,
+    rpt_recipes: str | None = None,
 ) -> ProcessPlan:
     """Check ``process``'s options and build its settings; usage errors exit 2."""
     from cellpy_connectors.processing.pipeline import ProcessSettings
@@ -79,7 +81,24 @@ def plan_process(
         reading=options,
         soc=processing.soc,
     )
-    return ProcessPlan(tuple(test_ids), source, targets, names, settings, as_json)
+    return ProcessPlan(tuple(test_ids), source, targets, names, settings, as_json, load_rpt_recipes_arg(rpt_recipes))
+
+
+def load_rpt_recipes_arg(option: str | None) -> dict[int, list[dict[str, Any]]]:
+    """``--rpt-recipes``: a JSON file (or object) {test id: [cellpy recipe dict]}."""
+    import json
+
+    if option is None:
+        return {}
+    path = Path(option)
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else option
+        data = json.loads(text)
+        if not isinstance(data, dict) or not all(isinstance(v, list) for v in data.values()):
+            raise ValueError("expected {test id: [recipe, ...]}")
+        return {int(key): [dict(item) for item in value] for key, value in data.items()}
+    except (OSError, ValueError, TypeError) as exc:
+        raise typer.BadParameter(f"not readable RPT recipes: {exc}", param_hint="--rpt-recipes") from exc
 
 
 def _reading_names(option: str | None) -> ReadingNames | None:
@@ -107,7 +126,7 @@ def _targets(option: str | None, test_ids: list[int]) -> dict[int, CellpyTargetS
 
 def run_process(plan: ProcessPlan, client: BatBaseApi, backend: CellpyBackend) -> int:
     """Process each test and print its results; returns how many failed. An auth error exits 1."""
-    from cellpy_connectors.batbase.processing import BatBaseProcessingSource, reading_extract
+    from cellpy_connectors.batbase.processing import BatBaseProcessingSource, reading_extract, rpt_hook
     from cellpy_connectors.processing.pipeline import process_test
 
     source = BatBaseProcessingSource(client, label=plan.source)
@@ -121,6 +140,7 @@ def run_process(plan: ProcessPlan, client: BatBaseApi, backend: CellpyBackend) -
                 target=plan.targets.get(test_id),
                 extract=reading_extract(plan.names, test_id, plan.settings.reading),
                 settings=plan.settings,
+                rpt=rpt_hook(plan.rpt_recipes.get(test_id)),
             )
         for item in (result, *result.companion_results):
             failed += not item.ok
@@ -137,6 +157,10 @@ def echo_process_result(item: ProcessResult, *, as_json: bool, dry_run: bool) ->
         return
     if not item.ok:
         typer.echo(f"test {item.test_id}: {item.error}", err=True)
+        return
+    if item.rpt is not None:
+        action = "would post" if dry_run else "posted"
+        typer.echo(f"test {item.test_id}: {action} {len(item.rpt.get('blocks', []))} RPT block(s)")
         return
     readings: list[dict[str, Any]] = item.readings
     values = ", ".join(f"{r['name']}={r['value']:.6g} {r['unit']}" for r in readings) or "no readings"

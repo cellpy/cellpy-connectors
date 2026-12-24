@@ -34,13 +34,15 @@ class ProcessResult:
     estimated_peak_rss_mib: float | None = None
     ingest: IngestInfo | None = None
     soc: SocReport | None = None
+    rpt: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
         return self.error is None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        """The per-test JSON; ``rpt`` (the posted RPT blocks) only when RPT results were taken."""
+        payload = {
             "test_id": self.test_id,
             "ok": self.ok,
             "files": self.files,
@@ -57,3 +59,6 @@ class ProcessResult:
             "ingest": self.ingest.as_dict() if self.ingest is not None else None,
             "soc": self.soc.as_dict() if self.soc is not None else None,
         }
+        if self.rpt is not None:
+            payload["rpt"] = self.rpt
+        return payload

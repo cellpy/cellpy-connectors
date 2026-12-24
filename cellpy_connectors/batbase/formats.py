@@ -38,6 +38,8 @@ DEFAULT_SOURCE = "cellpy-checkup"
 
 
 BULK_ENDPOINT = "test-observation/bulk"
+#: Where ``process --rpt-recipes`` posts a cell's RPT blocks (ife-bat/batbase#1514).
+RPT_BULK_ENDPOINT = "rpt-result/bulk"
 
 
 def _file_loader(row: dict[str, Any]) -> str:

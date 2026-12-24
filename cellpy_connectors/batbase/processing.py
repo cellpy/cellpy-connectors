@@ -30,7 +30,13 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
-from cellpy_connectors.batbase.formats import BULK_ENDPOINT, DEFAULT_SOURCE, raw_files, readings_payload
+from cellpy_connectors.batbase.formats import (
+    BULK_ENDPOINT,
+    DEFAULT_SOURCE,
+    RPT_BULK_ENDPOINT,
+    raw_files,
+    readings_payload,
+)
 from cellpy_connectors.batbase.metadata import cell_metadata
 from cellpy_connectors.client import JsonValue
 from cellpy_connectors.processing.cellpy_types import ReadingLike
@@ -40,7 +46,7 @@ from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 if TYPE_CHECKING:  # pragma: no cover
     from cellpy_connectors.batbase.reading_names import ReadingNames
 
-__all__ = ["BatBaseProcessingSource", "ProcessResult", "process_test", "reading_extract"]
+__all__ = ["BatBaseProcessingSource", "ProcessResult", "process_test", "reading_extract", "rpt_hook"]
 
 #: Appended to the pipeline's "has no raw files" error.
 RAW_FILES_HINT = " in BatBase (add them under Data files)"
@@ -83,6 +89,26 @@ class BatBaseProcessingSource:
 
     def post_readings(self, test_id: int, payload: list[dict[str, Any]]) -> JsonValue:
         return self.client.post(BULK_ENDPOINT, {"source": self.label, "readings": payload})
+
+    def post_rpt(self, test_id: int, payload: dict[str, Any]) -> JsonValue:
+        """POST the cell's RPT blocks; BatBase replaces the cell's (or this test's) rows."""
+        return self.client.post(RPT_BULK_ENDPOINT, {"test": test_id, **payload})
+
+
+def rpt_hook(recipes: Sequence[dict[str, Any]] | None) -> Callable[[Any, Any, list[tuple[str, str]]], dict[str, Any]] | None:
+    """The pipeline's ``rpt`` for one test's ``--rpt-recipes`` list (None: post check-up readings)."""
+    if not recipes:
+        return None
+    from cellpy_connectors.processing.rpt import rpt_payload
+
+    def hook(
+        cell: Any,  # noqa: ANN401 - a CellpyCell
+        readings_tests: Any,  # noqa: ANN401 - {test id: raw URIs} or None
+        path_map: list[tuple[str, str]],
+    ) -> dict[str, Any]:
+        return rpt_payload(cell, recipes, readings_tests=readings_tests, path_map=path_map)
+
+    return hook
 
 
 def reading_extract(

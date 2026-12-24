@@ -302,3 +302,54 @@ def batbase_read(
         failed = cli_read.read_inputs(inputs, request, cli_read.emitter(as_json))
     if failed:
         raise typer.Exit(code=1)
+
+
+@batbase_app.command("serve-reads")
+def batbase_serve_reads(
+    listen_on: str = typer.Option(
+        ...,
+        "--listen",
+        help="unix:/run/batbase/cellpy-read.sock or 127.0.0.1:PORT (loopback only).",
+    ),
+    max_steps_mib: int = typer.Option(256, "--max-steps-mib", help="Refuse steps of a larger file (0 = no limit)."),
+    max_rss_mib: int = typer.Option(
+        2048, "--max-rss-mib", help="Drop the cache, then stop, above this memory (0 = no limit)."
+    ),
+    cache_entries: int = typer.Option(16, "--cache-entries", help="Loaded files kept in memory (0 = none)."),
+    socket_mode: str = typer.Option("660", "--socket-mode", help="Octal permissions of the Unix socket."),
+    ping: bool = typer.Option(False, "--ping", help="Ask a running service for its state and exit."),
+) -> None:
+    """Answer BatBase's `read --files` questions from a process that stays running (#123)."""
+    import json
+    import logging
+
+    from cellpy_connectors.batbase import read_service
+
+    try:
+        address = read_service.parse_address(listen_on)
+        mode = int(socket_mode, 8)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if ping:
+        try:
+            answer = read_service.ask(address, {"ping": True})
+        except OSError as exc:
+            typer.echo(f"no read service at {address}: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(json.dumps(answer))
+        return
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    import cellpy  # noqa: F401 - import once, before the first request
+
+    limits = read_service.ServiceLimits(max_steps_mib, max_rss_mib, cache_entries)
+    service = read_service.ReadService(limits)
+    try:
+        sock = read_service.listen(address, socket_mode=mode)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"cannot listen on {address}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"cellpy read service on {address}", err=True)
+    with sock:
+        read_service.serve(sock, service)
+    # Stopped for memory: a non-zero exit so systemd (Restart=always) starts a fresh process.
+    raise typer.Exit(code=75)

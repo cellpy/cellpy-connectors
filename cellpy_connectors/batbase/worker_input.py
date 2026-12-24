@@ -169,10 +169,17 @@ def load_files_map(spec: str) -> tuple[FilesTarget, ...]:
     experiment's summary/steps rows from a cell-level file. Keys stay in file
     order. The path map is not required for basename matching.
     """
-    return tuple(_files_target(key, value) for key, value in _read_files_json(spec).items())
+    return parse_files_map(_read_files_json(spec))
 
 
-def _read_files_json(spec: str) -> dict[str, Any]:
+def parse_files_map(payload: JsonValue) -> tuple[FilesTarget, ...]:
+    """A ``--files`` JSON object already parsed (the read service gets it inline, #123)."""
+    if not isinstance(payload, dict):
+        raise ValueError("--files must be a JSON object of test id to path")
+    return tuple(_files_target(key, value) for key, value in payload.items())
+
+
+def _read_files_json(spec: str) -> JsonValue:
     try:
         text = Path(spec).read_text(encoding="utf-8")
     except OSError as exc:
@@ -181,8 +188,6 @@ def _read_files_json(spec: str) -> dict[str, Any]:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"--files is not a JSON object: {exc}") from exc
-    if not isinstance(payload, dict):
-        raise ValueError("--files must be a JSON object of test id to path")
     return payload
 
 

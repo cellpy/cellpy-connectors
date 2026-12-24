@@ -355,6 +355,36 @@ any load. One unreadable file is `ok: false` on that line; the command still
 prints the other lines and exits 1. `--file` and test ids keep the
 column-oriented JSON (`columns` as objects, `data` as a map, `rows` as a count).
 
+### Answer reads from a service that stays running
+
+`read --files` itself takes about a second, but starting a new process for
+every read adds more. `serve-reads` imports cellpy once and answers the same
+question over a local socket (ife-bat/batbase#1516):
+
+```bash
+cellpy connectors batbase serve-reads --listen unix:/run/batbase-cellpy-read/read.sock
+cellpy connectors batbase serve-reads --listen unix:/run/batbase-cellpy-read/read.sock --ping
+```
+
+It listens on a Unix socket or on loopback (`127.0.0.1:PORT`) only, and answers
+one connection at a time. A request is one JSON line with the options of
+`read --files`: `{"what": "summary", "files": {...}, "columns": "cycle,charge_capacity",
+"cycles": "1-50", "retention_ref": null, "max_rows": null, "path_map": null}`.
+`files` is the `--files` map. The answer is one JSON line:
+`{"ok": true, "results": [...]}`, where each result is the line `read --files`
+prints for that test. When the caller should read another way, the answer is
+`{"ok": false, "error": "...", "fallback": true}`: a bad request, or steps of a
+file above `--max-steps-mib` (default 256). `{"ping": true}` answers the
+versions, the process's memory and the cache counts.
+
+Loaded files stay in memory (`--cache-entries`, default 16), keyed by path,
+size and modification time, so a re-processed file is read again. All cycles
+are loaded, so another cycle range of the same file is answered from memory.
+Above `--max-rss-mib` (default 2048) the service empties the cache. If that is
+not enough, it exits with code 75, so run it under systemd with `Restart=always`.
+Measured on cellpy's 7.5 MB example file (304 cycles): `read --files` 1.3-2.0 s,
+the service's first read of the file 0.86 s, and then 1-2 ms.
+
 `CELLPY_BATBASE_TOKEN` takes a bearer token issued elsewhere instead of client
 credentials. BatBase's own worker uses it to run `process` as the user who
 pressed "Process with cellpy".

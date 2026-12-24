@@ -140,6 +140,14 @@ def batbase_process(
         help="Refuse targets that resolve outside this directory.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print one JSON object per test."),
+    rpt_recipes: str | None = typer.Option(
+        None,
+        "--rpt-recipes",
+        help=(
+            "JSON file {test_id: [cellpy RPT recipe]}. Those tests post RPT blocks with the cell's age "
+            "to rpt-result/bulk instead of check-up readings (ife-bat/batbase#1514)."
+        ),
+    ),
     url: str | None = _URL_OPTION,
     anonymous: bool = _ANON_OPTION,
 ) -> None:
@@ -169,6 +177,7 @@ def batbase_process(
         cellpy_targets=cellpy_targets,
         cellpy_root=cellpy_root,
         as_json=as_json,
+        rpt_recipes=rpt_recipes,
     )
     if run_process(plan, _client(url, anonymous, plan.scope), _backend()):
         raise typer.Exit(code=1)

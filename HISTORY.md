@@ -8,6 +8,14 @@
   above a memory limit so systemd can restart it; the caller then reads the old way. BatBase uses
   it to skip the queue and the new process per read (#123, ife-bat/batbase#1516).
 
+* **RPT results**: `batbase process --rpt-recipes FILE` (`{test_id: [cellpy RPT recipe]}`) runs
+  cellpy's `rpt_values` on the cell's `.cellpy` file and posts one block per RPT to
+  `rpt-result/bulk` with the cell's age: cumulative cycle, equivalent full cycles continued across
+  tests, and time since the first data point. Tests in that file post no check-up readings. A
+  cell-level file posts scope `cell` and maps blocks to tests by raw file; a per-test file posts
+  scope `test`. Values cellpy 2.2/2.3 leave empty (summary with `cycle_num`) are read from the
+  summary (cellpy/cellpy-connectors#122, needs BatBase with ife-bat/batbase#1514).
+
 ## [0.10.0] - 2026-12-22
 
 * **One-click extension for Claude Desktop on Windows**: each release has a `batbase.mcpb` file.

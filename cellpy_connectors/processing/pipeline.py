@@ -115,6 +115,8 @@ class ProcessingSource(Protocol):
       is the result's ``readings`` and what ``post_readings`` receives.
     - ``post_readings(test_id, payload)``: store the readings; the answer is
       the result's ``answer``. Not called for a dry run.
+    - ``post_rpt(test_id, payload)`` (only when ``process_test`` gets ``rpt``):
+      store the RPT blocks (`cellpy_connectors.processing.rpt.rpt_payload`).
     """
 
     def describe_test(self, test_id: int) -> TestJob: ...
@@ -171,13 +173,17 @@ def process_test(
     target: CellpyTargetSpec | None = None,
     extract: Callable[[Any], Any] | None = None,
     settings: ProcessSettings | None = None,
+    rpt: RptHook | None = None,
 ) -> ProcessResult:
     """Process one test with cellpy and hand its readings to ``source``.
 
     ``target`` says where to write the ``.cellpy`` file and how to ingest it
     (cell-level create / append / rebuild, `CellpyTargetSpec`); without one
     nothing is written. ``extract`` picks the readings from a cell (default:
-    ``checkup_readings`` with ``settings.reading``). ``settings`` default to
+    ``checkup_readings`` with ``settings.reading``). With ``rpt`` the whole
+    cell's RPT blocks are taken and posted instead of readings (``rpt(cell,
+    readings_tests, path_map)``, see `cellpy_connectors.processing.rpt`); the
+    other tests of a cell-level file get an empty companion result. ``settings`` default to
     `ProcessSettings.from_env`. Never raises for a problem with this test
     (the result carries ``error``); auth errors are raised.
     """
@@ -190,6 +196,7 @@ def process_test(
         extract=extract or bound_extract(rules=None, names=None, options=settings.reading),
         settings=settings,
         result=ProcessResult(test_id=test_id),
+        rpt=rpt,
     )
     _, error = _attempt(partial(_ingest_and_read, run))
     if error is not None:
@@ -222,6 +229,11 @@ class _Run:
     extract: Callable[[Any], Any]
     settings: ProcessSettings
     result: ProcessResult
+    rpt: RptHook | None = None
+
+
+#: ``rpt(cell, readings_tests, path_map)`` -> the payload to post (`rpt_payload`).
+RptHook = Callable[[Any, Any, list[tuple[str, str]]], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -337,7 +349,10 @@ def _in_memory(run: _Run, plan: _Plan) -> None:
     result, backend, metadata = run.result, run.backend, plan.job.metadata
     cell = backend.load(plan.paths, plan.loader, **plan.get_kwargs)
     apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
-    result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
+    if run.rpt is not None:
+        result.rpt = run.rpt(cell, None, run.settings.path_map)
+    else:
+        result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
     result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell, soc=run.settings.soc)
     if run.spec is not None and plan.destination is not None:
         _record_target(result, run.spec, plan.destination)
@@ -421,6 +436,13 @@ def _skip_empty_raws(run: _Run, plan: _Plan) -> list[Path]:
 def _streamed_readings(run: _Run, loader: str, built: Path) -> None:
     """The owner's readings, and one companion result per other test of a sliced cell-level file."""
     result, spec, source = run.result, run.spec, run.source
+    if run.rpt is not None:
+        readings_tests = spec.readings_tests if spec is not None else None
+        result.rpt = run.rpt(run.backend.open_built(built), readings_tests, run.settings.path_map)
+        for exp_id, exp_uris in (readings_tests or {}).items():
+            if exp_id != run.test_id:
+                result.companion_results.append(ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader))
+        return
     if spec is None or not spec.readings_tests:
         result.readings = source.readings_payload(run.test_id, run.extract(run.backend.open_built(built)))
         return
@@ -453,6 +475,13 @@ def _companion(
 def _post_all(run: _Run) -> None:
     """Post the owner's readings, then each companion's; a failed post is that result's error."""
     result = run.result
+    if result.rpt is not None:
+        post_rpt = getattr(run.source, "post_rpt", None)
+        if post_rpt is None:
+            result.error = "This connector cannot store RPT results."
+            return
+        result.answer, result.error = _attempt(partial(post_rpt, run.test_id, result.rpt))
+        return
     if result.readings:
         result.answer, result.error = _attempt(partial(run.source.post_readings, run.test_id, result.readings))
     for comp in result.companion_results:

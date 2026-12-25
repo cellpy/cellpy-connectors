@@ -181,7 +181,7 @@ def streaming_chunks() -> bool:
     return "chunk_rows" in inspect.signature(streaming.build_cellpy_file).parameters
 
 
-def default_build(paths: list[Path], loader: str, out: Path, mode: str, **get_kwargs: Any) -> None:
+def default_build(paths: list[Path], loader: str | None, out: Path, mode: str, **get_kwargs: Any) -> None:
     _streaming().build_cellpy_file(
         [str(p) for p in paths], out, mode=mode, overwrite=True, instrument=loader, **get_kwargs
     )

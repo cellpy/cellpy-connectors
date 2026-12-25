@@ -171,7 +171,7 @@ def scratch_dir(destination: Path | None, dry_run: bool) -> Iterator[Path]:
 
 def stream_ingest(
     paths: list[Path],
-    loader: str,
+    loader: str | None,
     out: Path,
     *,
     mode: str,
@@ -185,7 +185,7 @@ def stream_ingest(
     """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory.
 
     ``run(fn, *args, **kwargs)`` calls ``build`` / ``append`` (e.g. `run_in_child`);
-    ``None`` calls them here.
+    ``None`` calls them here. ``loader`` is ``None`` for ``.cellpy`` files.
     """
     def call(fn: Callable[..., object], *args: Any, **kwargs: Any) -> object:
         return fn(*args, **kwargs) if run is None else run(fn, *args, **kwargs)

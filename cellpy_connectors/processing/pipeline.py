@@ -57,6 +57,7 @@ from cellpy_connectors.processing.backend import CellpyBackend
 from cellpy_connectors.processing.cellmeta import CellMetadata, apply_cell_meta
 from cellpy_connectors.processing.cellpy_types import CellLike, ReadingLike
 from cellpy_connectors.processing.counter_resets import CounterRule, CounterRules, rules_for
+from cellpy_connectors.processing.cycle_times import CycleTimes, raw_cycle_times
 from cellpy_connectors.processing.files import (
     CellpyWriteInfo,
     ensure_inside,
@@ -242,8 +243,8 @@ class _Run:
     counter_rules: CounterRules = field(default_factory=dict)
 
 
-#: ``rpt(cell, readings_tests, path_map)`` -> the payload to post (`rpt_payload`).
-RptHook = Callable[[Any, Any, list[tuple[str, str]]], dict[str, Any]]
+#: ``rpt(cell, readings_tests, path_map, times)`` -> the payload to post (`rpt_payload`).
+RptHook = Callable[[Any, Any, list[tuple[str, str]], CycleTimes], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -379,7 +380,7 @@ def _in_memory(run: _Run, plan: _Plan) -> None:
         _record_resets(run, uris, backend.reset_cell(cell, rules))
     apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
     if run.rpt is not None:
-        result.rpt = run.rpt(cell, None, run.settings.path_map)
+        result.rpt = run.rpt(cell, None, run.settings.path_map, raw_cycle_times(cell.data.raw))
     else:
         result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
     result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell, soc=run.settings.soc)
@@ -515,7 +516,9 @@ def _streamed_readings(run: _Run, loader: str, built: Path) -> None:
     result, spec, source = run.result, run.spec, run.source
     if run.rpt is not None:
         readings_tests = spec.readings_tests if spec is not None else None
-        result.rpt = run.rpt(run.backend.open_built(built), readings_tests, run.settings.path_map)
+        result.rpt = run.rpt(
+            run.backend.open_built(built), readings_tests, run.settings.path_map, run.backend.cycle_times(built)
+        )
         for exp_id, exp_uris in (readings_tests or {}).items():
             if exp_id != run.test_id:
                 result.companion_results.append(ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader))

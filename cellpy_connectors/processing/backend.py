@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from cellpy_connectors.processing.counter_resets import default_reset_file, reset_cell
+from cellpy_connectors.processing.cycle_times import CycleTimes, default_cycle_times
 from cellpy_connectors.processing.files import (
     default_append,
     default_build,
@@ -38,6 +39,7 @@ class CellpyBackend(Protocol):
       ``append(existing, paths, loader, out, **get_kwargs)``: streamed ingest.
     - ``open_built(path)``: reopen a streamed file for readings;
       ``open_built_slices(path, readings_tests, path_map)``: one slice per test.
+    - ``cycle_times(path)``: when each cycle of a streamed file ended.
     - ``stamp(path, meta, *, compact_test_ids, external_id, external_source)``:
       metadata into a streamed file.
     - ``add_soc_cell(cell, kwargs)`` / ``add_soc_file(path, kwargs)``: state of
@@ -66,6 +68,9 @@ class CellpyBackend(Protocol):
 
     @property
     def open_built_slices(self) -> Callable[[Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]]: ...
+
+    @property
+    def cycle_times(self) -> Callable[[Path], CycleTimes]: ...
 
     @property
     def stamp(self) -> Callable[..., None]: ...
@@ -101,6 +106,7 @@ class DefaultCellpyBackend:
     open_built_slices: Callable[
         [Path, dict[int, tuple[str, ...]], list[tuple[str, str]]], dict[int, Any]
     ] = default_open_built_slices
+    cycle_times: Callable[[Path], CycleTimes] = default_cycle_times
     stamp: Callable[..., None] = default_stamp
     add_soc_cell: Callable[[Any, dict[str, Any]], dict[str, Any] | None] = default_add_soc_cell
     add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None] = default_add_soc_file

@@ -1,5 +1,14 @@
 # History
 
+## [0.11.1] - 2026-12-26
+
+* **RPT results have a date**: `measured_at` (when the block's last cycle ended, UTC) and
+  `seconds_from_start` (since the file's first data point) are filled. They were always empty,
+  because cellpy's summary has no clock time; they now come from the raw rows. Only three raw
+  columns are read, in batches, so large files need little extra memory. A tester's time without
+  a zone counts as UTC, as in cellpy and in BatBase's test start times. Process a test again to
+  fill in the date (#122).
+
 ## [0.11.0] - 2026-12-25
 
 * **Counter resets**: `batbase process --counter-resets FILE`

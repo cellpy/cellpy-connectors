@@ -9,6 +9,10 @@
   a zone counts as UTC, as in cellpy and in BatBase's test start times. Process a test again to
   fill in the date (#122).
 
+* **Check-up readings without an RPT**: `batbase process --rpt-recipes` posts the check-up readings
+  as usual when it finds no RPT block. Before, those tests got neither RPT results nor readings
+  (ife-bat/batbase#1549).
+
 ## [0.11.0] - 2026-12-25
 
 * **Counter resets**: `batbase process --counter-resets FILE`

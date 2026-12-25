@@ -145,7 +145,8 @@ def batbase_process(
         "--rpt-recipes",
         help=(
             "JSON file {test_id: [cellpy RPT recipe]}. Those tests post RPT blocks with the cell's age "
-            "to rpt-result/bulk instead of check-up readings (ife-bat/batbase#1514)."
+            "to rpt-result/bulk instead of check-up readings (ife-bat/batbase#1514). "
+            "Without an RPT in the data the check-up readings are posted as usual."
         ),
     ),
     counter_resets: str | None = typer.Option(

@@ -186,12 +186,13 @@ def echo_process_result(item: ProcessResult, *, as_json: bool, dry_run: bool) ->
     if not item.ok:
         typer.echo(f"test {item.test_id}: {item.error}", err=True)
         return
-    if item.rpt is not None:
+    if item.rpt is not None and item.has_rpt_blocks:
         action = "would post" if dry_run else "posted"
-        typer.echo(f"test {item.test_id}: {action} {len(item.rpt.get('blocks', []))} RPT block(s)")
+        typer.echo(f"test {item.test_id}: {action} {len(item.rpt['blocks'])} RPT block(s)")
         return
     readings: list[dict[str, Any]] = item.readings
     values = ", ".join(f"{r['name']}={r['value']:.6g} {r['unit']}" for r in readings) or "no readings"
     action = "would post" if dry_run else "posted"
     wrote = f" wrote {item.cellpy.path}" if item.cellpy and item.cellpy.written else ""
-    typer.echo(f"test {item.test_id}: {action} {values}{wrote}")
+    no_rpt = "no RPT found, " if item.rpt is not None else ""
+    typer.echo(f"test {item.test_id}: {no_rpt}{action} {values}{wrote}")

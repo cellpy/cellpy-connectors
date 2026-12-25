@@ -87,6 +87,15 @@ def test_blocks_carry_the_cells_age_across_tests():
     ]
 
 
+def test_capacity_units_are_the_summarys_raw_units():
+    """Plain summary columns are in the file's raw units (PEC: Ah), not cellpy's output units (mAh)."""
+    pytest.importorskip("cellpy.utils.rpt")
+    cell = _cell()
+    cell.data.raw_units = SimpleNamespace(charge="Ah", resistance="ohm", voltage="V")
+    values = rpt_payload(cell, [C20], readings_tests=TESTS)["blocks"][-1]["values"]
+    assert {v["unit"] for v in values} == {"Ah"}
+
+
 def test_without_readings_tests_the_scope_is_one_test():
     pytest.importorskip("cellpy.utils.rpt")
     payload = rpt_payload(_cell(), [C20])

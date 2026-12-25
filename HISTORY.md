@@ -15,6 +15,7 @@
   cell-level file posts scope `cell` and maps blocks to tests by raw file; a per-test file posts
   scope `test`. Values cellpy 2.2/2.3 leave empty (summary with `cycle_num`) are read from the
   summary (cellpy/cellpy-connectors#122, needs BatBase with ife-bat/batbase#1514).
+  RPT values carry the summary's raw unit (PEC: `Ah`), the same as cellpy's check-up readings.
 
 * Works with newer cellpy, pytest and mcp: type and test fixes only (#121).
 

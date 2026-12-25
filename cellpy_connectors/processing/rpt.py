@@ -30,7 +30,6 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from cellpy_connectors.errors import ProcessingError
-from cellpy_connectors.processing.frames import cell_unit
 from cellpy_connectors.processing.slices import match_compact_test_ids
 
 CYCLE_COLUMNS = ("cycle_index", "cycle_num", "cycle")
@@ -227,11 +226,20 @@ def _tests_by_compact_id(
 
 
 class _Units:
-    """The unit of a summary variable on this cell."""
+    """The unit of a summary variable on this cell.
+
+    cellpy keeps the plain summary columns (``discharge_capacity``, ``ir_charge``)
+    in the file's raw units (``cell.data.raw_units``; PEC: Ah) and only the
+    ``*_absolute`` / specific columns in ``cell.cellpy_units`` (mAh). RPT values
+    are plain columns, so they take the raw units; ``cellpy_units`` is only the
+    fallback for a cell without ``raw_units``.
+    """
 
     def __init__(self, cell: Any) -> None:  # noqa: ANN401 - a CellpyCell (or a fake)
-        self.charge = cell_unit(cell, "charge") or ""
-        units = getattr(cell, "cellpy_units", None)
+        units = getattr(getattr(cell, "data", None), "raw_units", None)
+        if units is None:
+            units = getattr(cell, "cellpy_units", None)
+        self.charge = str(getattr(units, "charge", "") or "")
         self.resistance = str(getattr(units, "resistance", "") or "")
         self.voltage = str(getattr(units, "voltage", "") or "")
 

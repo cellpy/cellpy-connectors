@@ -568,8 +568,12 @@ def _post_all(run: _Run) -> None:
         post_rpt = getattr(run.source, "post_rpt", None)
         if post_rpt is None:
             result.error = "This connector cannot store RPT results."
-            return
-        result.answer, result.error = _attempt(partial(post_rpt, run.test_id, result.rpt))
+        else:
+            result.answer, result.error = _attempt(partial(post_rpt, run.test_id, result.rpt))
+        if result.error is not None:
+            for comp in result.companion_results:
+                if comp.readings:  # taken because no RPT was found, and not posted now
+                    comp.error = f"Not posted: the RPT post of test {run.test_id} failed."
         if result.error is not None or result.has_rpt_blocks:
             return
     if result.readings:

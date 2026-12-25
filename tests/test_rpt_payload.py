@@ -254,6 +254,7 @@ def test_no_readings_are_posted_when_the_rpt_post_fails(tmp_path):
     client = Refusing()
     result = _process_without_rpt(tmp_path, client, cell_level=True)
     assert result.error == "RuntimeError: refused"
+    assert [c.error for c in result.companion_results] == ["Not posted: the RPT post of test 10 failed."]
     assert [endpoint for endpoint, _ in client.posted] == ["rpt-result/bulk"]
 
 

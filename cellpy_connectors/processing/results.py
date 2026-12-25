@@ -35,13 +35,18 @@ class ProcessResult:
     ingest: IngestInfo | None = None
     soc: SocReport | None = None
     rpt: dict[str, Any] | None = None
+    counter_resets: list[dict[str, Any]] | None = None
 
     @property
     def ok(self) -> bool:
         return self.error is None
 
     def as_dict(self) -> dict[str, Any]:
-        """The per-test JSON; ``rpt`` (the posted RPT blocks) only when RPT results were taken."""
+        """The per-test JSON.
+
+        ``rpt`` (the posted RPT blocks) only when RPT results were taken;
+        ``counter_resets`` only when counter rules were given.
+        """
         payload = {
             "test_id": self.test_id,
             "ok": self.ok,
@@ -61,4 +66,6 @@ class ProcessResult:
         }
         if self.rpt is not None:
             payload["rpt"] = self.rpt
+        if self.counter_resets is not None:
+            payload["counter_resets"] = self.counter_resets
         return payload

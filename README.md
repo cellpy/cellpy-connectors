@@ -266,6 +266,11 @@ Rated names need cellpy 2.1.7 or newer (the `[cellpy]` extra asks for
 2.2.1). Older cellpy installs get a clear error when
 `--reading-names` asks for rates.
 
+`--counter-resets FILE` (`{raw file uri: [{"step": 269}]}`) restarts the
+capacity counter at a step where the tester did not, in every cycle that has it.
+Optional: `visit` (`each`, `first`, `last` or a number) for a step that repeats
+inside a cycle, and `columns` (`discharge`, `charge`). Needs cellpy 2.3.0.
+
 `--cellpy-targets` writes each loaded cell to a path BatBase chooses. The
 file is a JSON object of test id to path (`-` reads it from stdin). A path
 can be a URI; it goes through the same `--path-map` as raw files and must end

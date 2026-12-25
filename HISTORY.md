@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Counter resets**: `batbase process --counter-resets FILE`
+  (`{raw file uri: [{"step": 269, "visit": "each", "columns": ["discharge"]}]}`) restarts the
+  capacity counter at named steps, for schedules that loop inside a cycle without resetting it.
+  Done before the steps, summary, readings, state of charge and RPT results. In a cell-level file
+  only the named raw files change. The result's `counter_resets` lists the cycles that changed,
+  before and after. Refused for `append`: rebuild instead. Needs cellpy 2.3.0 or newer (#127).
+
 * **`batbase serve-reads`**: a read service that stays running. It imports cellpy once and answers
   the same questions as `read --files` over a Unix socket or loopback port, one at a time, with
   loaded files cached by path and modification time. It refuses steps of large files and stops

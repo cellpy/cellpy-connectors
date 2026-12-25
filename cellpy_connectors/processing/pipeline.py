@@ -17,6 +17,9 @@ A connector describes a test and receives its readings through a
    ``CELLPY_CONNECTORS_ISOLATE_MIN_MIB`` the build runs in a child process.
    The cell metadata (cycle mode, mass, area, nominal capacity) goes to the
    load or build, so CE and C-rates use the right basis.
+   Counter rules (`counter_resets`, #127) restart the capacity counter in the
+   raw files they name, before anything is computed from the capacities. An
+   append is refused then: a changed rule needs a rebuild.
 3. **Load or stream:** a loaded cell gets the metadata set on it; a streamed
    file gets it stamped into ``meta.json``. State-of-charge columns are added
    (`add_soc_columns`); a cell-level (``campaign``) file counts one state of
@@ -53,6 +56,7 @@ from cellpy_connectors.errors import ConnectorAuthError, ProcessingError
 from cellpy_connectors.processing.backend import CellpyBackend
 from cellpy_connectors.processing.cellmeta import CellMetadata, apply_cell_meta
 from cellpy_connectors.processing.cellpy_types import CellLike, ReadingLike
+from cellpy_connectors.processing.counter_resets import CounterRule, CounterRules, rules_for
 from cellpy_connectors.processing.files import (
     CellpyWriteInfo,
     ensure_inside,
@@ -63,6 +67,7 @@ from cellpy_connectors.processing.files import (
 from cellpy_connectors.processing.ingest import (
     CellpyTargetSpec,
     IngestInfo,
+    existing_cellpy,
     ingest_raws,
     scratch_dir,
     stream_ingest,
@@ -73,7 +78,7 @@ from cellpy_connectors.processing.paths import local_path
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 from cellpy_connectors.processing.results import ProcessResult
 from cellpy_connectors.processing.settings import ProcessingSettings
-from cellpy_connectors.processing.slices import compact_ids_for_uris
+from cellpy_connectors.processing.slices import compact_ids_for_uris, uris_in_file
 from cellpy_connectors.processing.soc import SocSettings, add_soc_columns
 
 # -- what a connector provides ----------------------------------------------
@@ -174,6 +179,7 @@ def process_test(
     extract: Callable[[Any], Any] | None = None,
     settings: ProcessSettings | None = None,
     rpt: RptHook | None = None,
+    counter_rules: CounterRules | None = None,
 ) -> ProcessResult:
     """Process one test with cellpy and hand its readings to ``source``.
 
@@ -183,7 +189,9 @@ def process_test(
     ``checkup_readings`` with ``settings.reading``). With ``rpt`` the whole
     cell's RPT blocks are taken and posted instead of readings (``rpt(cell,
     readings_tests, path_map)``, see `cellpy_connectors.processing.rpt`); the
-    other tests of a cell-level file get an empty companion result. ``settings`` default to
+    other tests of a cell-level file get an empty companion result. ``counter_rules``
+    (``{raw file uri: rules}``) restart the capacity counter where the tester did not
+    (`cellpy_connectors.processing.counter_resets`). ``settings`` default to
     `ProcessSettings.from_env`. Never raises for a problem with this test
     (the result carries ``error``); auth errors are raised.
     """
@@ -197,6 +205,7 @@ def process_test(
         settings=settings,
         result=ProcessResult(test_id=test_id),
         rpt=rpt,
+        counter_rules=counter_rules or {},
     )
     _, error = _attempt(partial(_ingest_and_read, run))
     if error is not None:
@@ -230,6 +239,7 @@ class _Run:
     settings: ProcessSettings
     result: ProcessResult
     rpt: RptHook | None = None
+    counter_rules: CounterRules = field(default_factory=dict)
 
 
 #: ``rpt(cell, readings_tests, path_map)`` -> the payload to post (`rpt_payload`).
@@ -252,10 +262,26 @@ class _Plan:
 
 def _ingest_and_read(run: _Run) -> None:
     plan = _plan(run, *_describe(run))
+    _check_counter_rules(run)
     if plan.mode is None:
         _in_memory(run, plan)
     else:
         _streamed(run, plan)
+
+
+def _check_counter_rules(run: _Run) -> None:
+    """Refuse an append when a raw file of this cell has counter rules; else start the report."""
+    spec = run.spec
+    uris = [item["uri"] for item in run.result.raw_inputs]
+    if spec is not None and spec.mode == "append":
+        path_map = run.settings.path_map
+        # The new files, or the ones already in the file.
+        if rules_for(run.counter_rules, uris) or (
+            run.counter_rules and uris_in_file(existing_cellpy(spec, path_map), tuple(run.counter_rules), path_map)
+        ):
+            raise ProcessingError(f"Test {run.test_id}: counter resets need a rebuild, not an append.")
+    elif rules_for(run.counter_rules, uris):
+        run.result.counter_resets = []
 
 
 def _describe(run: _Run) -> tuple[TestJob, str, list[Path], float, int | None]:
@@ -348,6 +374,9 @@ def _in_memory(run: _Run, plan: _Plan) -> None:
     """``cellpy.get`` one raw file, read it, add SoC, write it."""
     result, backend, metadata = run.result, run.backend, plan.job.metadata
     cell = backend.load(plan.paths, plan.loader, **plan.get_kwargs)
+    uris = [item["uri"] for item in result.raw_inputs]
+    if rules := rules_for(run.counter_rules, uris):
+        _record_resets(run, uris, backend.reset_cell(cell, rules))
     apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
     if run.rpt is not None:
         result.rpt = run.rpt(cell, None, run.settings.path_map)
@@ -368,18 +397,29 @@ def _streamed(run: _Run, plan: _Plan) -> None:
     paths = _skip_empty_raws(run, plan)
     with scratch_dir(plan.destination, settings.dry_run) as scratch:
         built = scratch / "build.cellpy"
+        get_kwargs = plan.get_kwargs if plan.chunk_rows is None else {**plan.get_kwargs, "chunk_rows": plan.chunk_rows}
+        loader: str | None = plan.loader
+        isolated = plan.isolated
+        if plan.mode == "campaign" and result.counter_resets is not None:
+            paths = _corrected_raws(run, plan, paths, get_kwargs, scratch)
+            loader, get_kwargs = None, plan.job.metadata.get_kwargs  # .cellpy files: no raw loader, no chunks
+            isolated = _loads_big_frames(plan)
         stream_ingest(
             paths,
-            plan.loader,
+            loader,
             built,
             mode=plan.mode,
             spec=spec,
             path_map=settings.path_map,
             build=backend.build,
             append=backend.append,
-            get_kwargs=plan.get_kwargs if plan.chunk_rows is None else {**plan.get_kwargs, "chunk_rows": plan.chunk_rows},
-            run=backend.run_isolated if plan.isolated else None,
+            get_kwargs=get_kwargs,
+            run=backend.run_isolated if isolated else None,
         )
+        if plan.mode == "continuation":  # one test: corrected as a whole, a step may run on into the next file
+            uris = [item["uri"] for item in result.raw_inputs]
+            if rules := rules_for(run.counter_rules, uris):
+                _record_resets(run, uris, _reset_file(run, plan, built, rules))
         _stamp(run, plan.job.metadata, built)
         result.soc = add_soc_columns(
             built,
@@ -394,6 +434,43 @@ def _streamed(run: _Run, plan: _Plan) -> None:
             if not settings.dry_run:
                 os.replace(built, plan.destination)
                 _record_written(result, plan.destination)
+
+
+def _corrected_raws(
+    run: _Run, plan: _Plan, paths: list[Path], get_kwargs: dict[str, Any], scratch: Path
+) -> list[Path]:
+    """One ``.cellpy`` file per raw file, corrected where the raw file has counter rules.
+
+    All of them, not only the corrected ones: a chunked build reads no ``.cellpy`` file.
+    """
+    backend = run.backend
+    uris = dict(zip(plan.paths, (item["uri"] for item in run.result.raw_inputs), strict=True))
+    singles = []
+    for number, path in enumerate(paths):
+        single = scratch / f"single-{number}.cellpy"
+        build = partial(backend.run_isolated, backend.build) if plan.isolated else backend.build
+        build([path], plan.loader, single, "continuation", **get_kwargs)
+        if rules := rules_for(run.counter_rules, [uris[path]]):
+            _record_resets(run, [uris[path]], _reset_file(run, plan, single, rules))
+        singles.append(single)
+    return singles
+
+
+def _loads_big_frames(plan: _Plan) -> bool:
+    """True when loading one of these files whole belongs in a child process."""
+    return plan.isolated or plan.chunk_rows is not None
+
+
+def _reset_file(run: _Run, plan: _Plan, path: Path, rules: Sequence[CounterRule]) -> list[dict[str, Any]]:
+    """Correct a one-test file. The whole raw frame is loaded, also for a file that was read in chunks."""
+    if _loads_big_frames(plan):
+        return run.backend.run_isolated(run.backend.reset_file, path, rules)
+    return run.backend.reset_file(path, rules)
+
+
+def _record_resets(run: _Run, uris: list[str], changed: list[dict[str, Any]]) -> None:
+    assert run.result.counter_resets is not None, "_check_counter_rules runs first"
+    run.result.counter_resets.append({"uris": uris, "changed": changed})
 
 
 def _stamp(run: _Run, metadata: CellMetadata, built: Path) -> None:

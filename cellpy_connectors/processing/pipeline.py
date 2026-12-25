@@ -67,6 +67,7 @@ from cellpy_connectors.processing.files import (
 from cellpy_connectors.processing.ingest import (
     CellpyTargetSpec,
     IngestInfo,
+    existing_cellpy,
     ingest_raws,
     scratch_dir,
     stream_ingest,
@@ -273,8 +274,11 @@ def _check_counter_rules(run: _Run) -> None:
     spec = run.spec
     uris = [item["uri"] for item in run.result.raw_inputs]
     if spec is not None and spec.mode == "append":
-        uris += [uri for test_uris in (spec.readings_tests or {}).values() for uri in test_uris]
-        if rules_for(run.counter_rules, uris):
+        path_map = run.settings.path_map
+        # The new files, or the ones already in the file.
+        if rules_for(run.counter_rules, uris) or (
+            run.counter_rules and compact_ids_for_uris(existing_cellpy(spec, path_map), tuple(run.counter_rules), path_map)
+        ):
             raise ProcessingError(f"Test {run.test_id}: counter resets need a rebuild, not an append.")
     elif rules_for(run.counter_rules, uris):
         run.result.counter_resets = []

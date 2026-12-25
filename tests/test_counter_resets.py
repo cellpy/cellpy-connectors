@@ -159,12 +159,21 @@ def test_two_files_of_one_test_are_corrected_as_one(raws, tmp_path):
 
 def test_append_is_refused_when_the_cell_has_rules(raws, tmp_path):
     target = tmp_path / "out.cellpy"
-    spec = {"readings_tests": {1: (str(raws[0]),), 2: (str(raws[1]),)}}
     assert _process(raws, target, {}, mode="create", manifest_uris=(str(raws[0]),)).ok
-    appended = {"mode": "append", "existing": str(target), "delta_uris": (str(raws[1]),), **spec}
-    refused = _process(raws, target, _rules(raws[0]), **appended)
-    assert refused.error == "ProcessingError: Test 2: counter resets need a rebuild, not an append."
+    appended = {"mode": "append", "existing": str(target), "delta_uris": (str(raws[1]),)}
+    for ruled in raws:  # the file already there, and the new one
+        refused = _process(raws, target, _rules(ruled), **appended)
+        assert refused.error == "ProcessingError: Test 2: counter resets need a rebuild, not an append."
     assert _process(raws, target, {"smb://another/cell.csv": (CounterRule(DISCHARGE),)}, **appended).ok
+
+
+def test_a_reset_that_leaves_the_totals_is_still_saved(tmp_path):
+    from cellpy_connectors.processing.counter_resets import default_reset_file
+
+    raw, path = _pec_csv(tmp_path / "Test3.csv", 3), tmp_path / "one.cellpy"
+    DefaultCellpyBackend().build([raw], "pec_csv", path, "continuation")
+    assert default_reset_file(path, [CounterRule(1)]) == []
+    assert len(cellpy.get(str(path)).data.counter_resets) == 3
 
 
 def test_a_file_without_the_step_is_left_alone(raws, tmp_path):

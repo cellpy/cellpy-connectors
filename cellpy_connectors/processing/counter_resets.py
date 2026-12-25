@@ -12,7 +12,9 @@ remakes the steps and the summary. It is only right for a cell that holds one
 test: on a merged file the remade summary would run the equivalent full cycles
 on across tests. So the pipeline corrects each raw file of a cell-level file
 on its own and then merges the ``.cellpy`` files, which keep their raw file's
-name. The merged file does not keep cellpy's own ``counter_resets`` record; the
+name. A test in several raw files is several tests to a cell-level file, so a
+step that runs on into the next file is only corrected in the file where it
+starts. The merged file does not keep cellpy's own ``counter_resets`` record; the
 result's JSON has what changed.
 
 cellpy is imported lazily.
@@ -159,6 +161,6 @@ def default_reset_file(path: Path, rules: Sequence[CounterRule]) -> list[dict[st
 
     cell = cellpy.get(str(path))
     changed = reset_cell(cell, rules)
-    if changed:
+    if getattr(cell.data, "counter_resets", None):  # also when no cycle total moved: the steps did
         cell.save(str(path))
     return changed

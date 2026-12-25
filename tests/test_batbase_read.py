@@ -188,6 +188,16 @@ def test_parse_series_rejects_unknown_names_and_steps():
     assert parse_series(None, what="summary")[0] == "cycle"
 
 
+def _assert_same_values(read, expected):
+    """``read`` (JSON values, ``None`` for NaN) equals the ``expected`` column."""
+    expected = [float(value) for value in expected]
+    assert [value is None for value in read] == [math.isnan(value) for value in expected]
+    # Compared without the gaps: pytest 9.2 raises on None in approx(rel=...).
+    assert [value for value in read if value is not None] == pytest.approx(
+        [value for value in expected if not math.isnan(value)], rel=1e-9
+    )
+
+
 def test_read_integration_against_pec_multiple_tests(tmp_path):
     cellpy = pytest.importorskip("cellpy")
     pytest.importorskip("cellpy.utils.readings")
@@ -226,16 +236,8 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     assert read.ok, read.error
     loaded = cellpy.get(str(target))
     summary = loaded.data.summary
-    assert read.data["discharge_capacity"] == pytest.approx(
-        [None if math.isnan(value) else float(value) for value in summary["discharge_capacity_absolute"]],
-        rel=1e-9,
-        nan_ok=True,
-    )
-    assert read.data["coulombic_efficiency"] == pytest.approx(
-        [None if math.isnan(value) else float(value) for value in summary["coulombic_efficiency"]],
-        rel=1e-9,
-        nan_ok=True,
-    )
+    _assert_same_values(read.data["discharge_capacity"], summary["discharge_capacity_absolute"])
+    _assert_same_values(read.data["coulombic_efficiency"], summary["coulombic_efficiency"])
     rows = read_cellpy(
         ReadInput(target, uri=str(target), test_id=25195),
         ReadRequest(what="summary", columns=("cycle", "discharge_capacity", "coulombic_efficiency")),
@@ -245,13 +247,5 @@ def test_read_integration_against_pec_multiple_tests(tmp_path):
     payload = files_row_json(rows)
     discharge_at = payload["columns"].index("discharge_capacity")
     efficiency_at = payload["columns"].index("coulombic_efficiency")
-    assert [row[discharge_at] for row in payload["rows"]] == pytest.approx(
-        [None if math.isnan(value) else float(value) for value in summary["discharge_capacity_absolute"]],
-        rel=1e-9,
-        nan_ok=True,
-    )
-    assert [row[efficiency_at] for row in payload["rows"]] == pytest.approx(
-        [None if math.isnan(value) else float(value) for value in summary["coulombic_efficiency"]],
-        rel=1e-9,
-        nan_ok=True,
-    )
+    _assert_same_values([row[discharge_at] for row in payload["rows"]], summary["discharge_capacity_absolute"])
+    _assert_same_values([row[efficiency_at] for row in payload["rows"]], summary["coulombic_efficiency"])

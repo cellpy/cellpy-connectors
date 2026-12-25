@@ -10,13 +10,11 @@
     "description": "Who the credentials act as: user, token scopes and the projects (id, code, name) they can read.\n\nStart here: project ids are the ``project`` filter of bb_find_cells and bb_list_tests.\n",
     "input_schema": {
       "properties": {},
-      "title": "bb_whoamiArguments",
       "type": "object"
     },
     "name": "bb_whoami",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_whoamiDictOutput",
       "type": "object"
     },
     "title": null
@@ -34,12 +32,10 @@
       "properties": {
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "search": {
@@ -51,17 +47,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Search"
+          "default": null
         }
       },
-      "title": "bb_list_projectsArguments",
       "type": "object"
     },
     "name": "bb_list_projects",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_projectsDictOutput",
       "type": "object"
     },
     "title": null
@@ -86,8 +79,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Campaign"
+          "default": null
         },
         "cell_type": {
           "anyOf": [
@@ -98,17 +90,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cell Type"
+          "default": null
         },
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "project": {
@@ -120,8 +109,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Project"
+          "default": null
         },
         "q": {
           "anyOf": [
@@ -132,8 +120,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Q"
+          "default": null
         },
         "status": {
           "anyOf": [
@@ -144,17 +131,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Status"
+          "default": null
         }
       },
-      "title": "bb_find_cellsArguments",
       "type": "object"
     },
     "name": "bb_find_cells",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_find_cellsDictOutput",
       "type": "object"
     },
     "title": null
@@ -171,20 +155,17 @@
     "input_schema": {
       "properties": {
         "id": {
-          "title": "Id",
           "type": "integer"
         }
       },
       "required": [
         "id"
       ],
-      "title": "bb_get_cellArguments",
       "type": "object"
     },
     "name": "bb_get_cell",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_get_cellDictOutput",
       "type": "object"
     },
     "title": null
@@ -209,8 +190,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Batch"
+          "default": null
         },
         "campaign": {
           "anyOf": [
@@ -221,8 +201,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Campaign"
+          "default": null
         },
         "cell": {
           "anyOf": [
@@ -233,17 +212,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cell"
+          "default": null
         },
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "project": {
@@ -255,17 +231,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Project"
+          "default": null
         }
       },
-      "title": "bb_list_testsArguments",
       "type": "object"
     },
     "name": "bb_list_tests",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_testsDictOutput",
       "type": "object"
     },
     "title": null
@@ -282,20 +255,17 @@
     "input_schema": {
       "properties": {
         "id": {
-          "title": "Id",
           "type": "integer"
         }
       },
       "required": [
         "id"
       ],
-      "title": "bb_get_testArguments",
       "type": "object"
     },
     "name": "bb_get_test",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_get_testDictOutput",
       "type": "object"
     },
     "title": null
@@ -313,12 +283,10 @@
       "properties": {
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "search": {
@@ -330,17 +298,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Search"
+          "default": null
         }
       },
-      "title": "bb_list_protocolsArguments",
       "type": "object"
     },
     "name": "bb_list_protocols",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_protocolsDictOutput",
       "type": "object"
     },
     "title": null
@@ -357,20 +322,17 @@
     "input_schema": {
       "properties": {
         "id": {
-          "title": "Id",
           "type": "integer"
         }
       },
       "required": [
         "id"
       ],
-      "title": "bb_get_protocolArguments",
       "type": "object"
     },
     "name": "bb_get_protocol",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_get_protocolDictOutput",
       "type": "object"
     },
     "title": null
@@ -388,12 +350,10 @@
       "properties": {
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "project": {
@@ -405,17 +365,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Project"
+          "default": null
         }
       },
-      "title": "bb_list_slurriesArguments",
       "type": "object"
     },
     "name": "bb_list_slurries",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_slurriesDictOutput",
       "type": "object"
     },
     "title": null
@@ -432,20 +389,17 @@
     "input_schema": {
       "properties": {
         "id": {
-          "title": "Id",
           "type": "integer"
         }
       },
       "required": [
         "id"
       ],
-      "title": "bb_get_slurryArguments",
       "type": "object"
     },
     "name": "bb_get_slurry",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_get_slurryDictOutput",
       "type": "object"
     },
     "title": null
@@ -470,8 +424,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Experiment"
+          "default": null
         },
         "name": {
           "anyOf": [
@@ -482,17 +435,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Name"
+          "default": null
         },
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "source": {
@@ -504,17 +454,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Source"
+          "default": null
         }
       },
-      "title": "bb_list_readingsArguments",
       "type": "object"
     },
     "name": "bb_list_readings",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_readingsDictOutput",
       "type": "object"
     },
     "title": null
@@ -531,20 +478,17 @@
     "input_schema": {
       "properties": {
         "experiment": {
-          "title": "Experiment",
           "type": "integer"
         }
       },
       "required": [
         "experiment"
       ],
-      "title": "bb_list_filesArguments",
       "type": "object"
     },
     "name": "bb_list_files",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_list_filesDictOutput",
       "type": "object"
     },
     "title": null
@@ -569,8 +513,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cell"
+          "default": null
         },
         "experiment": {
           "anyOf": [
@@ -581,17 +524,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Experiment"
+          "default": null
         }
       },
-      "title": "bb_cellpy_statusArguments",
       "type": "object"
     },
     "name": "bb_cellpy_status",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_cellpy_statusDictOutput",
       "type": "object"
     },
     "title": null
@@ -616,8 +556,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Columns"
+          "default": null
         },
         "cycles": {
           "anyOf": [
@@ -628,12 +567,10 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cycles"
+          "default": null
         },
         "max_rows": {
           "default": 200,
-          "title": "Max Rows",
           "type": "integer"
         },
         "request": {
@@ -645,24 +582,20 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Request"
+          "default": null
         },
         "test": {
-          "title": "Test",
           "type": "integer"
         }
       },
       "required": [
         "test"
       ],
-      "title": "bb_get_cycle_summaryArguments",
       "type": "object"
     },
     "name": "bb_get_cycle_summary",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_get_cycle_summaryDictOutput",
       "type": "object"
     },
     "title": null
@@ -687,8 +620,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Columns"
+          "default": null
         },
         "cycles": {
           "anyOf": [
@@ -699,29 +631,24 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cycles"
+          "default": null
         },
         "experiment": {
-          "title": "Experiment",
           "type": "integer"
         },
         "max_rows": {
           "default": 20,
-          "title": "Max Rows",
           "type": "integer"
         }
       },
       "required": [
         "experiment"
       ],
-      "title": "bb_summary_previewArguments",
       "type": "object"
     },
     "name": "bb_summary_preview",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_summary_previewDictOutput",
       "type": "object"
     },
     "title": null
@@ -738,14 +665,12 @@
     "input_schema": {
       "properties": {
         "q": {
-          "title": "Q",
           "type": "string"
         }
       },
       "required": [
         "q"
       ],
-      "title": "bb_lookupArguments",
       "type": "object"
     },
     "name": "bb_lookup",
@@ -761,27 +686,21 @@
                 {
                   "type": "null"
                 }
-              ],
-              "title": "Api Url"
+              ]
             },
             "how": {
-              "title": "How",
               "type": "string"
             },
             "id": {
-              "title": "Id",
               "type": "integer"
             },
             "kind": {
-              "title": "Kind",
               "type": "string"
             },
             "model": {
-              "title": "Model",
               "type": "string"
             },
             "text": {
-              "title": "Text",
               "type": "string"
             },
             "url": {
@@ -792,8 +711,7 @@
                 {
                   "type": "null"
                 }
-              ],
-              "title": "Url"
+              ]
             }
           },
           "required": [
@@ -805,24 +723,20 @@
             "url",
             "api_url"
           ],
-          "title": "LookupMatch",
           "type": "object"
         }
       },
       "properties": {
         "data_tag": {
-          "title": "Data Tag",
           "type": "string"
         },
         "q": {
-          "title": "Q",
           "type": "string"
         },
         "results": {
           "items": {
             "$ref": "#/$defs/LookupMatch"
           },
-          "title": "Results",
           "type": "array"
         }
       },
@@ -831,7 +745,6 @@
         "results",
         "data_tag"
       ],
-      "title": "LookupResult",
       "type": "object"
     },
     "title": null
@@ -849,34 +762,28 @@
       "properties": {
         "entity": {
           "default": "cell",
-          "title": "Entity",
           "type": "string"
         },
         "page": {
           "default": 1,
-          "title": "Page",
           "type": "integer"
         },
         "page_size": {
           "default": 20,
-          "title": "Page Size",
           "type": "integer"
         },
         "q": {
-          "title": "Q",
           "type": "string"
         }
       },
       "required": [
         "q"
       ],
-      "title": "bb_searchArguments",
       "type": "object"
     },
     "name": "bb_search",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_searchDictOutput",
       "type": "object"
     },
     "title": null
@@ -894,16 +801,13 @@
       "properties": {
         "limit": {
           "default": 5,
-          "title": "Limit",
           "type": "integer"
         },
         "q": {
           "default": "",
-          "title": "Q",
           "type": "string"
         }
       },
-      "title": "bb_search_guidesArguments",
       "type": "object"
     },
     "name": "bb_search_guides",
@@ -912,19 +816,15 @@
         "GuideSummary": {
           "properties": {
             "slug": {
-              "title": "Slug",
               "type": "string"
             },
             "summary": {
-              "title": "Summary",
               "type": "string"
             },
             "title": {
-              "title": "Title",
               "type": "string"
             },
             "url": {
-              "title": "Url",
               "type": "string"
             }
           },
@@ -934,7 +834,6 @@
             "summary",
             "url"
           ],
-          "title": "GuideSummary",
           "type": "object"
         }
       },
@@ -943,11 +842,9 @@
           "items": {
             "$ref": "#/$defs/GuideSummary"
           },
-          "title": "Guides",
           "type": "array"
         },
         "query": {
-          "title": "Query",
           "type": "string"
         }
       },
@@ -955,7 +852,6 @@
         "query",
         "guides"
       ],
-      "title": "GuideSearchResult",
       "type": "object"
     },
     "title": null
@@ -972,25 +868,21 @@
     "input_schema": {
       "properties": {
         "slug": {
-          "title": "Slug",
           "type": "string"
         }
       },
       "required": [
         "slug"
       ],
-      "title": "bb_get_guideArguments",
       "type": "object"
     },
     "name": "bb_get_guide",
     "output_schema": {
       "properties": {
         "markdown": {
-          "title": "Markdown",
           "type": "string"
         },
         "slug": {
-          "title": "Slug",
           "type": "string"
         }
       },
@@ -998,7 +890,6 @@
         "slug",
         "markdown"
       ],
-      "title": "GuideText",
       "type": "object"
     },
     "title": null
@@ -1022,17 +913,14 @@
             "cell",
             "test"
           ],
-          "title": "Per",
           "type": "string"
         }
       },
-      "title": "bb_dataset_columnsArguments",
       "type": "object"
     },
     "name": "bb_dataset_columns",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_dataset_columnsDictOutput",
       "type": "object"
     },
     "title": null
@@ -1057,8 +945,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Columns"
+          "default": null
         },
         "filename": {
           "anyOf": [
@@ -1069,8 +956,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Filename"
+          "default": null
         },
         "per": {
           "default": "test",
@@ -1080,7 +966,6 @@
             "cell",
             "test"
           ],
-          "title": "Per",
           "type": "string"
         },
         "project": {
@@ -1092,17 +977,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Project"
+          "default": null
         }
       },
-      "title": "bb_export_datasetArguments",
       "type": "object"
     },
     "name": "bb_export_dataset",
     "output_schema": {
       "additionalProperties": true,
-      "title": "bb_export_datasetDictOutput",
       "type": "object"
     },
     "title": null

@@ -28,7 +28,7 @@ from cellpy_connectors.processing.reading_rules import (
 )
 
 #: ``cellpy.utils.readings.checkup_readings``: a cell plus keywords -> readings.
-Checkup = Callable[..., list[ReadingLike]]
+Checkup = Callable[..., Sequence[ReadingLike]]
 
 
 def bound_extract(
@@ -67,7 +67,7 @@ class ReadingOptions:
     balance_tolerance: float | None = None
 
 
-def _import_checkup() -> Callable[..., list[ReadingLike]]:
+def _import_checkup() -> Checkup:
     try:
         from cellpy.utils.readings import checkup_readings
     except ImportError as exc:  # pragma: no cover
@@ -170,7 +170,7 @@ def extract_checkup_readings(
     checkup = _import_checkup()
     kwargs = _checkup_kwargs(options)
     if not rules and not names:
-        return checkup(cell, **kwargs)
+        return list(checkup(cell, **kwargs))
 
     cycle_rules, rate_rules = _split_rules(rules or [], names or [])
     collected, capacity_posted = _cycle_rule_readings(cell, checkup, kwargs, cycle_rules)

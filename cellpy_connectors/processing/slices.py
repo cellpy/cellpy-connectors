@@ -113,6 +113,33 @@ def compact_ids_for_uris(
     return set(matched.get(0) or [])
 
 
+def uris_in_file(path: Path, raw_uris: tuple[str, ...], path_map: list[tuple[str, str]]) -> list[str]:
+    """The ``raw_uris`` whose raw file is in the ``.cellpy`` file ``path``.
+
+    A basename match counts unless both files exist and are different ones: a
+    raw file that has moved since still matches.
+    """
+    if not raw_uris:
+        return []
+    import cellpy
+
+    files = getattr(getattr(cellpy.get(str(path), load_raw=False), "data", None), "raw_data_files", None) or []
+    by_path, by_name = _index_raw_files(files)
+    return [
+        uri
+        for uri in raw_uris
+        if any(not _is_another_file(uri, files[i], path_map) for i in _match_uri(uri, by_path, by_name, path_map))
+    ]
+
+
+def _is_another_file(uri: str, raw_file: Any, path_map: list[tuple[str, str]]) -> bool:  # noqa: ANN401 - cellpy FileID
+    """Whether ``uri`` and ``raw_file`` both exist, at different places."""
+    try:
+        return not local_path(uri, path_map).samefile(getattr(raw_file, "full_name", None) or "")
+    except (OSError, ProcessingError):
+        return False
+
+
 def _read_last_raw_by_test_id(
     path: Path,
     needed_tids: set[int],

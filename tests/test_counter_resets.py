@@ -164,7 +164,12 @@ def test_append_is_refused_when_the_cell_has_rules(raws, tmp_path):
     for ruled in raws:  # the file already there, and the new one
         refused = _process(raws, target, _rules(ruled), **appended)
         assert refused.error == "ProcessingError: Test 2: counter resets need a rebuild, not an append."
-    assert _process(raws, target, {"smb://another/cell.csv": (CounterRule(DISCHARGE),)}, **appended).ok
+    moved = _process(raws, target, {f"smb://moved/{raws[0].name}": (CounterRule(DISCHARGE),)}, **appended)
+    assert not moved.ok  # not known to be another file
+    other_cell = tmp_path / "other cell" / raws[0].name  # the same name, another file
+    other_cell.parent.mkdir()
+    other_cell.write_bytes(raws[0].read_bytes())
+    assert _process(raws, target, _rules(other_cell), **appended).ok
 
 
 def test_a_reset_that_leaves_the_totals_is_still_saved(tmp_path):

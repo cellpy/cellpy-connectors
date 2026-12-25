@@ -78,7 +78,7 @@ from cellpy_connectors.processing.paths import local_path
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 from cellpy_connectors.processing.results import ProcessResult
 from cellpy_connectors.processing.settings import ProcessingSettings
-from cellpy_connectors.processing.slices import compact_ids_for_uris
+from cellpy_connectors.processing.slices import compact_ids_for_uris, uris_in_file
 from cellpy_connectors.processing.soc import SocSettings, add_soc_columns
 
 # -- what a connector provides ----------------------------------------------
@@ -277,7 +277,7 @@ def _check_counter_rules(run: _Run) -> None:
         path_map = run.settings.path_map
         # The new files, or the ones already in the file.
         if rules_for(run.counter_rules, uris) or (
-            run.counter_rules and compact_ids_for_uris(existing_cellpy(spec, path_map), tuple(run.counter_rules), path_map)
+            run.counter_rules and uris_in_file(existing_cellpy(spec, path_map), tuple(run.counter_rules), path_map)
         ):
             raise ProcessingError(f"Test {run.test_id}: counter resets need a rebuild, not an append.")
     elif rules_for(run.counter_rules, uris):

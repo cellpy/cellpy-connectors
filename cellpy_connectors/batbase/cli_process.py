@@ -19,6 +19,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from cellpy_connectors.batbase.processing import BatBaseApi
     from cellpy_connectors.batbase.reading_names import ReadingNames
     from cellpy_connectors.processing.backend import CellpyBackend
+    from cellpy_connectors.processing.counter_resets import CounterRules
     from cellpy_connectors.processing.ingest import CellpyTargetSpec
     from cellpy_connectors.processing.pipeline import ProcessResult, ProcessSettings
 
@@ -34,6 +35,7 @@ class ProcessPlan:
     settings: ProcessSettings
     as_json: bool
     rpt_recipes: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    counter_rules: CounterRules = field(default_factory=dict)
 
     @property
     def dry_run(self) -> bool:
@@ -59,6 +61,7 @@ def plan_process(
     cellpy_root: str | None,
     as_json: bool,
     rpt_recipes: str | None = None,
+    counter_resets: str | None = None,
 ) -> ProcessPlan:
     """Check ``process``'s options and build its settings; usage errors exit 2."""
     from cellpy_connectors.processing.pipeline import ProcessSettings
@@ -81,7 +84,31 @@ def plan_process(
         reading=options,
         soc=processing.soc,
     )
-    return ProcessPlan(tuple(test_ids), source, targets, names, settings, as_json, load_rpt_recipes_arg(rpt_recipes))
+    return ProcessPlan(
+        tuple(test_ids),
+        source,
+        targets,
+        names,
+        settings,
+        as_json,
+        load_rpt_recipes_arg(rpt_recipes),
+        load_counter_resets_arg(counter_resets),
+    )
+
+
+def load_counter_resets_arg(option: str | None) -> CounterRules:
+    """``--counter-resets``: a JSON file (or object) {raw file uri: [counter rule]}."""
+    import json
+
+    from cellpy_connectors.processing.counter_resets import parse_counter_rules
+
+    if option is None:
+        return {}
+    path = Path(option)
+    try:
+        return parse_counter_rules(json.loads(path.read_text(encoding="utf-8") if path.is_file() else option))
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(f"not readable counter resets: {exc}", param_hint="--counter-resets") from exc
 
 
 def load_rpt_recipes_arg(option: str | None) -> dict[int, list[dict[str, Any]]]:
@@ -141,6 +168,7 @@ def run_process(plan: ProcessPlan, client: BatBaseApi, backend: CellpyBackend) -
                 extract=reading_extract(plan.names, test_id, plan.settings.reading),
                 settings=plan.settings,
                 rpt=rpt_hook(plan.rpt_recipes.get(test_id)),
+                counter_rules=plan.counter_rules,
             )
         for item in (result, *result.companion_results):
             failed += not item.ok

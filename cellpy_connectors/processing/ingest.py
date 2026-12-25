@@ -141,7 +141,7 @@ def streamed_mode(spec: CellpyTargetSpec | None, paths: list[Path], *, force: bo
     return None
 
 
-def _existing_cellpy(spec: CellpyTargetSpec, path_map: list[tuple[str, str]]) -> Path:
+def existing_cellpy(spec: CellpyTargetSpec, path_map: list[tuple[str, str]]) -> Path:
     if not spec.existing:
         raise ProcessingError("append mode needs existing .cellpy path in targets.")
     existing = local_path(spec.existing, path_map)
@@ -171,7 +171,7 @@ def scratch_dir(destination: Path | None, dry_run: bool) -> Iterator[Path]:
 
 def stream_ingest(
     paths: list[Path],
-    loader: str,
+    loader: str | None,
     out: Path,
     *,
     mode: str,
@@ -185,13 +185,13 @@ def stream_ingest(
     """Write the ``.cellpy`` for this ingest to ``out`` without the merged raw in memory.
 
     ``run(fn, *args, **kwargs)`` calls ``build`` / ``append`` (e.g. `run_in_child`);
-    ``None`` calls them here.
+    ``None`` calls them here. ``loader`` is ``None`` for ``.cellpy`` files.
     """
     def call(fn: Callable[..., object], *args: Any, **kwargs: Any) -> object:
         return fn(*args, **kwargs) if run is None else run(fn, *args, **kwargs)
 
     if spec is not None and spec.mode == "append":
-        existing = _existing_cellpy(spec, path_map)
+        existing = existing_cellpy(spec, path_map)
         if not paths:
             raise ProcessingError("append mode needs at least one new raw path.")
         if not call(append, existing, paths, loader, out, **get_kwargs):

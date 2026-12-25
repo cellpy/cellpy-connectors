@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from cellpy_connectors.processing.counter_resets import default_reset_file, reset_cell
 from cellpy_connectors.processing.files import (
     default_append,
     default_build,
@@ -43,6 +44,8 @@ class CellpyBackend(Protocol):
       charge; may return ``{"anchors": n}``.
     - ``run_isolated(fn, *args, **kwargs)``: run a big build in a child process.
     - ``has_rows(path, loader)``: False when a raw file has no data rows (#108).
+    - ``reset_cell(cell, rules)`` / ``reset_file(path, rules)``: restart the
+      capacity counter of one test; returns the changed cycles (#127).
     """
 
     # Read-only: a backend is configured once (e.g. the frozen `DefaultCellpyBackend`).
@@ -79,6 +82,12 @@ class CellpyBackend(Protocol):
     @property
     def has_rows(self) -> Callable[[Path, str], bool]: ...
 
+    @property
+    def reset_cell(self) -> Callable[..., list[dict[str, Any]]]: ...
+
+    @property
+    def reset_file(self) -> Callable[..., list[dict[str, Any]]]: ...
+
 
 @dataclass(frozen=True)
 class DefaultCellpyBackend:
@@ -97,3 +106,5 @@ class DefaultCellpyBackend:
     add_soc_file: Callable[[Path, dict[str, Any]], dict[str, Any] | None] = default_add_soc_file
     run_isolated: Callable[..., Any] = run_in_child
     has_rows: Callable[[Path, str], bool] = default_has_rows
+    reset_cell: Callable[..., list[dict[str, Any]]] = reset_cell
+    reset_file: Callable[..., list[dict[str, Any]]] = default_reset_file

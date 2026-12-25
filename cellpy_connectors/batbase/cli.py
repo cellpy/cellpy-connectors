@@ -148,6 +148,14 @@ def batbase_process(
             "to rpt-result/bulk instead of check-up readings (ife-bat/batbase#1514)."
         ),
     ),
+    counter_resets: str | None = typer.Option(
+        None,
+        "--counter-resets",
+        help=(
+            'JSON file {raw file uri: [{"step": 269, "visit": "each", "columns": ["discharge"]}]}. Restarts the '
+            "capacity counter at those steps, where the tester did not (cellpy >= 2.3.0; not with append)."
+        ),
+    ),
     url: str | None = _URL_OPTION,
     anonymous: bool = _ANON_OPTION,
 ) -> None:
@@ -178,6 +186,7 @@ def batbase_process(
         cellpy_root=cellpy_root,
         as_json=as_json,
         rpt_recipes=rpt_recipes,
+        counter_resets=counter_resets,
     )
     if run_process(plan, _client(url, anonymous, plan.scope), _backend()):
         raise typer.Exit(code=1)

@@ -1,6 +1,6 @@
 # History
 
-## Unreleased
+## [0.11.0] - 2026-12-25
 
 * **`batbase serve-reads`**: a read service that stays running. It imports cellpy once and answers
   the same questions as `read --files` over a Unix socket or loopback port, one at a time, with
@@ -15,6 +15,8 @@
   cell-level file posts scope `cell` and maps blocks to tests by raw file; a per-test file posts
   scope `test`. Values cellpy 2.2/2.3 leave empty (summary with `cycle_num`) are read from the
   summary (cellpy/cellpy-connectors#122, needs BatBase with ife-bat/batbase#1514).
+
+* Works with newer cellpy, pytest and mcp: type and test fixes only (#121).
 
 ## [0.10.0] - 2026-12-22
 

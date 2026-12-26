@@ -9,8 +9,9 @@ returns one dict per block, ready to post:
   whole file in row order (a cell-level file holds every test of the cell).
 - ``cell_efc``: ``equivalent_full_cycles`` at that row, continued across
   tests (cellpy starts it from zero in each test).
-- ``measured_at`` / ``seconds_from_start``: the row's ``date_time`` and its
-  distance from the first ``date_time`` of the file.
+- ``measured_at`` / ``seconds_from_start``: when the block's last cycle ended
+  (UTC) and how long after the file's first raw row that was, from
+  `cellpy_connectors.processing.cycle_times`; both None without clock times.
 - ``test``: the connector's test id for the block's cellpy ``test_id``, when
   ``readings_tests`` maps raw files to tests (cell-level files).
 - ``values``: ``<role>__<variable>`` with the cell's unit.
@@ -30,6 +31,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from cellpy_connectors.errors import ProcessingError
+from cellpy_connectors.processing.cycle_times import CycleTimes
 from cellpy_connectors.processing.slices import match_compact_test_ids
 
 CYCLE_COLUMNS = ("cycle_index", "cycle_num", "cycle")
@@ -67,6 +69,7 @@ def rpt_payload(
     *,
     readings_tests: Mapping[int, Sequence[str]] | None = None,
     path_map: Sequence[tuple[str, str]] = (),
+    times: CycleTimes | None = None,
     values_fn: ValuesFn | None = None,
     recipe_fn: Callable[[Mapping[str, Any]], Any] | None = None,
 ) -> dict[str, Any]:
@@ -77,6 +80,7 @@ def rpt_payload(
         values_fn = values_fn or default_values
     summary = getattr(getattr(cell, "data", None), "summary", None)
     ages = _ages(summary)
+    times = times or CycleTimes()
     tests = _tests_by_compact_id(cell, readings_tests, list(path_map))
     units = _Units(cell)
     blocks: list[dict[str, Any]] = []
@@ -89,7 +93,7 @@ def rpt_payload(
         except Exception as exc:  # cellpy's message names what is missing
             raise ProcessingError(f"RPT recipe {name} v{version}: {type(exc).__name__}: {exc}") from exc
         for row in _rows(frame):
-            blocks.append(_block(row, name, version, summary, ages, tests, units))
+            blocks.append(_block(row, name, version, summary, ages, times, tests, units))
     return {"scope": "cell" if readings_tests else "test", "recipes": searched, "blocks": blocks}
 
 
@@ -105,12 +109,14 @@ def _block(
     version: int,
     summary: Any,  # noqa: ANN401 - a pandas DataFrame
     ages: dict[tuple[int | None, int], dict[str, Any]],
+    times: CycleTimes,
     tests: dict[int, int],
     units: _Units,
 ) -> dict[str, Any]:
     compact = _whole(row.get("test_id"))
     cycle_end = _whole(row.get("cycle_end"))
     age = ages.get((compact, cycle_end)) or ages.get((None, cycle_end)) if cycle_end is not None else None
+    measured_at, seconds_from_start = times.end(compact, cycle_end)
     values = []
     for column, value in row.items():
         if column in _META_COLUMNS or column.startswith("cycle_") or "__" not in column:
@@ -129,8 +135,8 @@ def _block(
         "cycle_end": cycle_end,
         "cell_cycle": age["cell_cycle"] if age else None,
         "cell_efc": age["cell_efc"] if age else None,
-        "measured_at": age["measured_at"] if age else None,
-        "seconds_from_start": age["seconds_from_start"] if age else None,
+        "measured_at": measured_at,
+        "seconds_from_start": seconds_from_start,
         "values": values,
     }
 
@@ -147,11 +153,9 @@ def _ages(summary: Any) -> dict[tuple[int | None, int], dict[str, Any]]:  # noqa
         return {}
     has_tests = "test_id" in summary.columns
     has_efc = EFC_COLUMN in summary.columns
-    has_time = "date_time" in summary.columns
     out: dict[tuple[int | None, int], dict[str, Any]] = {}
     offset = 0.0
     previous_efc = None
-    first_time = None
     for count, row in enumerate(summary.to_dict(orient="records"), start=1):
         cycle = _whole(row.get(cycle_column))
         if cycle is None:
@@ -162,31 +166,11 @@ def _ages(summary: Any) -> dict[tuple[int | None, int], dict[str, Any]]:  # noqa
                 offset += previous_efc  # cellpy restarted the count for a new test
             previous_efc = efc
             efc += offset
-        when, seconds = _time(row.get("date_time") if has_time else None, first_time)
-        if first_time is None and when is not None:
-            first_time, seconds = when, 0.0
         out[(_whole(row.get("test_id")) if has_tests else None, cycle)] = {
             "cell_cycle": count,
             "cell_efc": efc,
-            "measured_at": when.isoformat() if when is not None else None,
-            "seconds_from_start": seconds,
         }
     return out
-
-
-def _time(value: Any, first: Any) -> tuple[Any, float | None]:  # noqa: ANN401 - pandas timestamps
-    if value is None:
-        return None, None
-    try:
-        import pandas as pd  # type: ignore[import-untyped]
-
-        when = pd.Timestamp(value)
-    except (TypeError, ValueError, ImportError):
-        return None, None
-    if pd.isna(when):
-        return None, None
-    seconds = (when - first).total_seconds() if first is not None else None
-    return when, seconds
 
 
 def _summary_value(

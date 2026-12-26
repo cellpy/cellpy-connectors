@@ -10,6 +10,7 @@ from cellpy_connectors.batbase.cli_process import load_rpt_recipes_arg
 from cellpy_connectors.batbase.processing import BatBaseProcessingSource
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.backend import DefaultCellpyBackend
+from cellpy_connectors.processing.cycle_times import CycleTimes
 from cellpy_connectors.processing.ingest import CellpyTargetSpec
 from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
 from cellpy_connectors.processing.rpt import rpt_payload
@@ -32,6 +33,16 @@ C20 = {
         }
     ],
 }
+DAY = 86400 * 10**9
+FIRST = 20454 * DAY  # 2026-01-01
+
+
+def _times():
+    """The file starts on 1 January; one cycle of `_cell` ends each day after it."""
+    ends = {(compact, cycle): FIRST + (5 * compact + cycle) * DAY for compact in (0, 1) for cycle in range(1, 6)}
+    return CycleTimes(FIRST, ends)
+
+
 TESTS = {10: ("smb://raw/T1.csv",), 11: ("smb://raw/T2.csv",)}
 
 
@@ -52,7 +63,6 @@ def _cell():
                     "discharge_capacity": 5.0 - 0.1 * len(rows),
                     "charge_capacity": 5.1,
                     "equivalent_full_cycles": float(cycle),
-                    "date_time": pd.Timestamp("2026-01-01") + pd.Timedelta(days=len(rows)),
                 }
             )
     data = SimpleNamespace(
@@ -68,7 +78,7 @@ def _cell():
 
 def test_blocks_carry_the_cells_age_across_tests():
     pytest.importorskip("cellpy.utils.rpt")
-    payload = rpt_payload(_cell(), [C20], readings_tests=TESTS)
+    payload = rpt_payload(_cell(), [C20], readings_tests=TESTS, times=_times())
     assert payload["scope"] == "cell"
     assert payload["recipes"] == [{"name": "c20", "version": 1}]
     blocks = payload["blocks"]
@@ -79,7 +89,9 @@ def test_blocks_carry_the_cells_age_across_tests():
         (11, 5, 10, 10.0),
     ]
     last = blocks[-1]
-    assert last["seconds_from_start"] == 9 * 86400
+    assert last["seconds_from_start"] == 10 * 86400
+    assert last["measured_at"] == "2026-01-11T00:00:00+00:00"
+    assert blocks[0]["measured_at"] == "2026-01-02T00:00:00+00:00"
     # cellpy 2.2/2.3 leave values empty for a cycle_num summary; they come from the summary.
     assert last["values"] == [
         {"name": "capacity__discharge_capacity", "value": pytest.approx(4.1), "unit": "mAh"},
@@ -101,6 +113,7 @@ def test_without_readings_tests_the_scope_is_one_test():
     payload = rpt_payload(_cell(), [C20])
     assert payload["scope"] == "test"
     assert {b["test"] for b in payload["blocks"]} == {None}
+    assert {(b["measured_at"], b["seconds_from_start"]) for b in payload["blocks"]} == {(None, None)}  # no times
 
 
 def test_a_recipe_cellpy_refuses_is_a_processing_error():
@@ -142,8 +155,8 @@ def test_process_posts_rpt_blocks_instead_of_readings(tmp_path):
     client = _RptClient()
     seen = []
 
-    def hook(cell, readings_tests, path_map):
-        seen.append(readings_tests)
+    def hook(cell, readings_tests, path_map, times):
+        seen.append((readings_tests, times))
         return {"scope": "cell", "recipes": [{"name": "c20", "version": 1}], "blocks": [{"block": 1}]}
 
     result = process_test(
@@ -152,6 +165,7 @@ def test_process_posts_rpt_blocks_instead_of_readings(tmp_path):
             build=streaming.build,
             append=streaming.append,
             open_built=lambda path: "whole-cell",
+            cycle_times=lambda path: _times(),
             stamp=lambda p, m, **kw: None,
             has_rows=every_file_has_rows,
         ),
@@ -167,7 +181,7 @@ def test_process_posts_rpt_blocks_instead_of_readings(tmp_path):
         rpt=hook,
     )
     assert result.ok, result.error
-    assert seen == [TESTS]
+    assert seen == [(TESTS, _times())]
     assert client.posted == [
         (
             "rpt-result/bulk",

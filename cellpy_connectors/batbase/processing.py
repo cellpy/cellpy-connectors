@@ -40,7 +40,8 @@ from cellpy_connectors.batbase.formats import (
 from cellpy_connectors.batbase.metadata import cell_metadata
 from cellpy_connectors.client import JsonValue
 from cellpy_connectors.processing.cellpy_types import ReadingLike
-from cellpy_connectors.processing.pipeline import ProcessResult, TestJob, process_test
+from cellpy_connectors.processing.cycle_times import CycleTimes
+from cellpy_connectors.processing.pipeline import ProcessResult, RptHook, TestJob, process_test
 from cellpy_connectors.processing.readings import ReadingOptions, bound_extract
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -95,7 +96,7 @@ class BatBaseProcessingSource:
         return self.client.post(RPT_BULK_ENDPOINT, {"test": test_id, **payload})
 
 
-def rpt_hook(recipes: Sequence[dict[str, Any]] | None) -> Callable[[Any, Any, list[tuple[str, str]]], dict[str, Any]] | None:
+def rpt_hook(recipes: Sequence[dict[str, Any]] | None) -> RptHook | None:
     """The pipeline's ``rpt`` for one test's ``--rpt-recipes`` list (None: post check-up readings)."""
     if not recipes:
         return None
@@ -105,8 +106,9 @@ def rpt_hook(recipes: Sequence[dict[str, Any]] | None) -> Callable[[Any, Any, li
         cell: Any,  # noqa: ANN401 - a CellpyCell
         readings_tests: Any,  # noqa: ANN401 - {test id: raw URIs} or None
         path_map: list[tuple[str, str]],
+        times: CycleTimes,
     ) -> dict[str, Any]:
-        return rpt_payload(cell, recipes, readings_tests=readings_tests, path_map=path_map)
+        return rpt_payload(cell, recipes, readings_tests=readings_tests, path_map=path_map, times=times)
 
     return hook
 

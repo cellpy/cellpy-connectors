@@ -190,7 +190,8 @@ def process_test(
     ``checkup_readings`` with ``settings.reading``). With ``rpt`` the whole
     cell's RPT blocks are taken and posted instead of readings (``rpt(cell,
     readings_tests, path_map)``, see `cellpy_connectors.processing.rpt`); the
-    other tests of a cell-level file get an empty companion result. ``counter_rules``
+    other tests of a cell-level file get an empty companion result. When no
+    block is found, the readings are posted as without ``rpt``. ``counter_rules``
     (``{raw file uri: rules}``) restart the capacity counter where the tester did not
     (`cellpy_connectors.processing.counter_resets`). ``settings`` default to
     `ProcessSettings.from_env`. Never raises for a problem with this test
@@ -381,7 +382,7 @@ def _in_memory(run: _Run, plan: _Plan) -> None:
     apply_cell_meta(cell, metadata.meta, external_id=metadata.external_id, external_source=metadata.external_source)
     if run.rpt is not None:
         result.rpt = run.rpt(cell, None, run.settings.path_map, raw_cycle_times(cell.data.raw))
-    else:
+    if not result.has_rpt_blocks:
         result.readings = run.source.readings_payload(run.test_id, run.extract(cell))
     result.soc = add_soc_columns(cell, plan.get_kwargs, backend.add_soc_cell, soc=run.settings.soc)
     if run.spec is not None and plan.destination is not None:
@@ -512,17 +513,21 @@ def _skip_empty_raws(run: _Run, plan: _Plan) -> list[Path]:
 
 
 def _streamed_readings(run: _Run, loader: str, built: Path) -> None:
-    """The owner's readings, and one companion result per other test of a sliced cell-level file."""
+    """The owner's readings, and one companion result per other test of a sliced cell-level file.
+
+    With ``run.rpt`` and at least one RPT block: the blocks instead, and empty companion results.
+    """
     result, spec, source = run.result, run.spec, run.source
     if run.rpt is not None:
         readings_tests = spec.readings_tests if spec is not None else None
         result.rpt = run.rpt(
             run.backend.open_built(built), readings_tests, run.settings.path_map, run.backend.cycle_times(built)
         )
-        for exp_id, exp_uris in (readings_tests or {}).items():
-            if exp_id != run.test_id:
-                result.companion_results.append(ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader))
-        return
+        if result.has_rpt_blocks:
+            for exp_id, exp_uris in (readings_tests or {}).items():
+                if exp_id != run.test_id:
+                    result.companion_results.append(ProcessResult(test_id=exp_id, files=list(exp_uris), loader=loader))
+            return
     if spec is None or not spec.readings_tests:
         result.readings = source.readings_payload(run.test_id, run.extract(run.backend.open_built(built)))
         return
@@ -553,15 +558,24 @@ def _companion(
 
 
 def _post_all(run: _Run) -> None:
-    """Post the owner's readings, then each companion's; a failed post is that result's error."""
+    """Post the owner's readings, then each companion's; a failed post is that result's error.
+
+    RPT results go first, also without blocks: that post removes RPT rows that no longer match,
+    and a BatBase without ife-bat/batbase#1549 deletes the cell's check-up readings on it.
+    """
     result = run.result
     if result.rpt is not None:
         post_rpt = getattr(run.source, "post_rpt", None)
         if post_rpt is None:
             result.error = "This connector cannot store RPT results."
+        else:
+            result.answer, result.error = _attempt(partial(post_rpt, run.test_id, result.rpt))
+        if result.error is not None:
+            for comp in result.companion_results:
+                if comp.readings:  # taken because no RPT was found, and not posted now
+                    comp.error = f"Not posted: the RPT post of test {run.test_id} failed."
+        if result.error is not None or result.has_rpt_blocks:
             return
-        result.answer, result.error = _attempt(partial(post_rpt, run.test_id, result.rpt))
-        return
     if result.readings:
         result.answer, result.error = _attempt(partial(run.source.post_readings, run.test_id, result.readings))
     for comp in result.companion_results:

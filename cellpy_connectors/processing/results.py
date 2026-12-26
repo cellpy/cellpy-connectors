@@ -41,10 +41,15 @@ class ProcessResult:
     def ok(self) -> bool:
         return self.error is None
 
+    @property
+    def has_rpt_blocks(self) -> bool:
+        """At least one RPT block was found, so the blocks are posted instead of check-up readings."""
+        return bool(self.rpt and self.rpt.get("blocks"))
+
     def as_dict(self) -> dict[str, Any]:
         """The per-test JSON.
 
-        ``rpt`` (the posted RPT blocks) only when RPT results were taken;
+        ``rpt`` (the posted RPT blocks) only when RPT results were asked for;
         ``counter_resets`` only when counter rules were given.
         """
         payload = {

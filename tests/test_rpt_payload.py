@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from cellpy_connectors.batbase.cli_process import load_rpt_recipes_arg
+from cellpy_connectors.batbase.cli_process import echo_process_result, load_rpt_recipes_arg
 from cellpy_connectors.batbase.processing import BatBaseProcessingSource
 from cellpy_connectors.errors import ProcessingError
 from cellpy_connectors.processing.backend import DefaultCellpyBackend
 from cellpy_connectors.processing.cycle_times import CycleTimes
 from cellpy_connectors.processing.ingest import CellpyTargetSpec
 from cellpy_connectors.processing.pipeline import ProcessSettings, process_test
+from cellpy_connectors.processing.results import ProcessResult
 from cellpy_connectors.processing.rpt import rpt_payload
 from tests.batbase_fakes import FakeStreaming, _file, _row, every_file_has_rows
 
@@ -145,7 +146,7 @@ class _RptClient:
 
     def post(self, endpoint, payload):
         self.posted.append((endpoint, payload))
-        return {"created": len(payload["blocks"])}
+        return {"created": len(payload.get("blocks") or payload.get("readings") or [])}
 
 
 def test_process_posts_rpt_blocks_instead_of_readings(tmp_path):
@@ -190,3 +191,75 @@ def test_process_posts_rpt_blocks_instead_of_readings(tmp_path):
     ]
     assert result.as_dict()["rpt"]["blocks"] == [{"block": 1}]
     assert [(c.test_id, c.ok, c.readings) for c in result.companion_results] == [(11, True, [])]
+
+
+def _process_without_rpt(tmp_path, client, *, cell_level):
+    """Run test 10 with an ``rpt`` hook that finds no block."""
+    for name in ("T1.csv", "T2.csv"):
+        (tmp_path / name).write_text("x")
+    streaming = FakeStreaming()
+    target = CellpyTargetSpec(
+        target=str(tmp_path / "cell.cellpy"),
+        mode="create",
+        manifest_uris=TESTS[10] + TESTS[11],
+        readings_tests=TESTS,
+    )
+    return process_test(
+        BatBaseProcessingSource(client),
+        DefaultCellpyBackend(
+            load=lambda paths, loader, **kw: SimpleNamespace(test=10, data=SimpleNamespace(raw=None)),
+            build=streaming.build,
+            append=streaming.append,
+            open_built=lambda path: "whole-cell",
+            open_built_slices=lambda path, tests, path_map: {t: SimpleNamespace(test=t) for t in tests},
+            cycle_times=lambda path: _times(),
+            stamp=lambda p, m, **kw: None,
+            has_rows=every_file_has_rows,
+        ),
+        10,
+        target=target if cell_level else None,
+        extract=lambda piece: [
+            SimpleNamespace(name="capacity", value=float(piece.test), unit="Ah", cycle=1, note="")
+        ],
+        settings=ProcessSettings.from_env(path_map=[("smb://raw", str(tmp_path))]),
+        rpt=lambda cell, readings_tests, path_map, times: {
+            "scope": "cell" if readings_tests else "test",
+            "recipes": [{"name": "c20", "version": 1}],
+            "blocks": [],
+        },
+    )
+
+
+@pytest.mark.parametrize(("cell_level", "tests"), [(True, [10, 11]), (False, [10])])
+def test_checkup_readings_are_posted_when_no_rpt_is_found(tmp_path, cell_level, tests):
+    client = _RptClient()
+    result = _process_without_rpt(tmp_path, client, cell_level=cell_level)
+    items = [result, *result.companion_results]
+    assert all(item.ok for item in items), [item.error for item in items]
+    assert [item.test_id for item in items] == tests
+    # The empty RPT post comes first: it removes old RPT rows, and an older BatBase
+    # deletes the check-up readings on it.
+    assert [endpoint for endpoint, _ in client.posted] == ["rpt-result/bulk"] + ["test-observation/bulk"] * len(tests)
+    assert client.posted[0][1]["blocks"] == []
+    posted = [reading for _, payload in client.posted[1:] for reading in payload["readings"]]
+    assert [(r["experiment"], r["value"]) for r in posted] == [(t, float(t)) for t in tests]
+
+
+def test_no_readings_are_posted_when_the_rpt_post_fails(tmp_path):
+    class Refusing(_RptClient):
+        def post(self, endpoint, payload):
+            super().post(endpoint, payload)
+            raise RuntimeError("refused")
+
+    client = Refusing()
+    result = _process_without_rpt(tmp_path, client, cell_level=True)
+    assert result.error == "RuntimeError: refused"
+    assert [c.error for c in result.companion_results] == ["Not posted: the RPT post of test 10 failed."]
+    assert [endpoint for endpoint, _ in client.posted] == ["rpt-result/bulk"]
+
+
+def test_the_output_line_says_when_no_rpt_was_found(capsys):
+    recipes = {"scope": "test", "recipes": [], "blocks": []}
+    reading = {"name": "capacity", "value": 4.8, "unit": "Ah"}
+    echo_process_result(ProcessResult(test_id=10, readings=[reading], rpt=recipes), as_json=False, dry_run=False)
+    assert capsys.readouterr().out == "test 10: no RPT found, posted capacity=4.8 Ah\n"

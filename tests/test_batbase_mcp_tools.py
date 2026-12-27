@@ -42,6 +42,7 @@ ALL_TOOLS = {
     "bb_summary_preview",
     "bb_search",
     "bb_lookup",
+    "bb_find_place",
     "bb_search_guides",
     "bb_get_guide",
 }
@@ -135,9 +136,16 @@ def test_get_cell_is_tagged_as_untrusted_text(run):
         "serial_number": None,
         "project": 10,
         "cell_type": "fc",
+        "mass": None,
+        "mass_unit": "g",
         "awaiting_review": False,
         "data_tag": TAG,
     }
+
+
+def test_get_cell_has_its_mass_with_the_unit(run):
+    answer = run(FakeClient({"cell/5": {"id": 5, "mass": 1110.5}}), "bb_get_cell", id=5)
+    assert (answer["mass"], answer["mass_unit"]) == (1110.5, "g")
 
 
 def test_get_cell_and_test_say_when_a_record_awaits_review(run):
@@ -151,11 +159,30 @@ def test_get_cell_and_test_say_when_a_record_awaits_review(run):
 def test_list_tests_sends_batbase_filters(run):
     client = FakeClient({"test-experiment": page({"id": 3, "external_test_id": "T-3", "status": "done", "device": 9})})
     answer = run(client, "bb_list_tests", cell=9, project=4, batch=2, campaign="spring")
-    assert answer["items"] == [{"id": 3, "label": "T-3", "status": "done", "device": 9}]
+    assert answer["items"] == [
+        {"id": 3, "label": "T-3", "status": "done", "device": 9, "processed": None, "cellpy_status": None}
+    ]
     assert client.calls[0] == (
         "test-experiment",
         {"page": 1, "cell": 9, "project": 4, "batch": 2, "campaign": "spring"},
     )
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(True, "true"), (False, "false")])
+def test_list_tests_filters_on_processed(run, asked, sent):
+    row = {"id": 3, "label": "T-3", "has_cellpy": asked, "cellpy_status": "stale"}
+    client = FakeClient({"test-experiment": page(row)})
+    answer = run(client, "bb_list_tests", processed=asked)
+    assert client.calls[0] == ("test-experiment", {"page": 1, "processed": sent})
+    assert (answer["items"][0]["processed"], answer["items"][0]["cellpy_status"]) == (asked, "stale")
+
+
+def test_list_tests_refuses_when_batbase_ignores_the_processed_filter(run):
+    """An older BatBase ignores the filter and lists every test: that must not look like an answer."""
+    client = FakeClient({"test-experiment": page({"id": 3, "label": "T-3", "cellpy_status": "never"})})
+    with pytest.raises(ToolError, match="cannot filter on processed tests yet"):
+        run(client, "bb_list_tests", processed=True)
+    assert run(client, "bb_list_tests")["items"][0]["cellpy_status"] == "never"
 
 
 def test_get_test_lists_file_pointers(run):
@@ -193,6 +220,31 @@ def test_slurries(run):
     assert detail["data_tag"] == TAG
     plain = run(FakeClient({"slurry/5": {"id": 5, "name": "S5"}}), "bb_get_slurry", id=5)
     assert plain["row"] == {"id": 5, "name": "S5", "project": None}
+
+
+def test_get_slurry_has_its_composition(run):
+    composition = {
+        "materials": [{"kind": "binder", "name": "CMC", "dry_mass": 10.0, "percent_of_dry": 10.0}],
+        "solvents": [{"name": "Water", "mass": 50.0}],
+        "units": {"mass": "mg", "share": "wt%"},
+    }
+    row = {"id": 4, "name": "S4", "solid_content": "48.50000", "density": None, "composition": composition}
+    answer = run(FakeClient({"slurry/4": row}), "bb_get_slurry", id=4)
+    assert answer["composition"] == composition
+    assert answer["measured"] == {
+        "solid_content": 48.5,
+        "solid_content_unit": "wt%",
+        "density": None,
+        "density_unit": "g/cm³",
+    }
+    assert "note" not in answer
+
+
+def test_get_slurry_says_when_batbase_has_no_composition(run):
+    """Missing in an older BatBase is not the same as an empty slurry."""
+    answer = run(FakeClient({"slurry/5": {"id": 5, "name": "S5"}}), "bb_get_slurry", id=5)
+    assert answer["composition"] is None
+    assert "does not give the composition" in answer["note"]
 
 
 def test_list_readings_filters(run):
@@ -311,6 +363,31 @@ def test_cellpy_status_survives_run_api_errors(run):
         cell=7,
     )
     assert listed["latest_run"]["status"] == "done"
+
+
+def test_find_place_gives_the_path_and_the_plan(run):
+    hit = {
+        "kind": "Container",
+        "name": "NMP (C-7)",
+        "detail": "lot L-1",
+        "path": "Floor 2 / BatCave / Shelf 3",
+        "location": 12,
+        "gone": "",
+        "exact": False,
+        "url": "http://bb.test/c/7/",
+        "place_url": "http://bb.test/plan/3/?at=12",
+    }
+    client = FakeClient({"inventory-find": {"results": [hit], "more": True, "too_short": False}})
+    answer = run(client, "bb_find_place", q="nmp")
+    assert answer == {"q": "nmp", "results": [hit], "more": True, "too_short": False, "data_tag": TAG}
+    assert client.calls == [("inventory-find", {"q": "nmp"})]
+
+
+def test_find_place_on_a_batbase_without_it(run):
+    with pytest.raises(ToolError, match="cannot search for places yet"):
+        run(FakeClient({}), "bb_find_place", q="nmp")
+    with pytest.raises(ToolError, match="HTTP 500"):
+        run(FakeClient({"inventory-find": ConnectorError("HTTP 500", status_code=500)}), "bb_find_place", q="nmp")
 
 
 def test_search_routes_and_rejects_unknown_entities(run):

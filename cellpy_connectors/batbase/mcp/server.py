@@ -27,6 +27,7 @@ How to start:
   campaign. bb_get_cell / bb_get_test for detail; bb_list_readings,
   bb_list_files and bb_cellpy_status for test data; bb_get_cycle_summary for
   capacity and coulombic efficiency per cycle.
+- "Where is ...?" (a chemical, container, room or instrument): bb_find_place.
 - "How do I ..." questions: bb_search_guides, then bb_get_guide(slug). The
   guides describe the BatBase web app and setting up cellpy.
 

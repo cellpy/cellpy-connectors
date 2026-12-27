@@ -1,5 +1,16 @@
 # History
 
+## [0.12.0] - unreleased
+
+New answers from `batbase-mcp`. All but the cell mass need a BatBase with ife-bat/batbase#1603.
+
+* **`bb_get_cell`** has the cell's `mass` with its unit (g).
+* **`bb_list_tests`** filters with `processed=true` or `false`, and each test has `processed` and
+  `cellpy_status`.
+* **`bb_get_slurry`** returns the slurry's `composition` (materials, solvents, masses in mg, shares in
+  wt%) and its `measured` solid content and density. Before, it returned only name and project.
+* **`bb_find_place`** (new) says where in the lab a thing is, as a path and a link to the floor plan.
+
 ## [0.11.1] - 2026-12-26
 
 * **RPT results have a date**: `measured_at` (when the block's last cycle ended, UTC) and

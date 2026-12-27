@@ -195,14 +195,27 @@ network. Do not share the cellpy worker container with MCP.
 `bb_whoami` (user, scopes and readable projects; uses BatBase `/api/me/`,
 falls back to the project list on older BatBase), `bb_list_projects`,
 `bb_find_cells` (search, project, status, cell type, campaign),
-`bb_get_cell`, `bb_list_tests` (cell, project, batch, campaign), `bb_get_test`,
-`bb_list_protocols`, `bb_get_protocol`, `bb_list_slurries`, `bb_get_slurry`,
+`bb_get_cell` (with its mass in g), `bb_list_tests` (cell, project, batch, campaign, processed), `bb_get_test`,
+`bb_list_protocols`, `bb_get_protocol`, `bb_list_slurries`, `bb_get_slurry` (composition),
 `bb_list_readings`, `bb_list_files`, `bb_cellpy_status` (needs BatBase
 `/api/test-processing-run/`), `bb_get_cycle_summary` (see below), `bb_lookup` (a code, name,
-serial number or scanned URL to records; needs BatBase `/api/lookup/`),
+serial number or scanned URL to records; needs BatBase `/api/lookup/`), `bb_find_place` (where in the
+lab a thing is; needs BatBase `/api/inventory-find/`),
 `bb_search`, `bb_search_guides`, `bb_get_guide`.
 
 No create/update/delete tools for BatBase records (drafts, below, are opt-in).
+
+### Processed tests, slurry composition and places
+
+These need a BatBase with ife-bat/batbase#1603; the tools say so when it is older.
+
+- `bb_list_tests(processed=true)` lists tests whose data is in a `.cellpy` file. That file can be out
+  of date: each test has `cellpy_status` (`current`, `stale`, `failed`, ...).
+- `bb_get_slurry` returns `composition`: materials with dry mass (mg) and share of the dry mass (wt%),
+  solvents, planned values, totals and the calculated solid content. A material that was not weighed
+  has a null mass and is named in `not_weighed`; no shares are given then.
+- `bb_find_place(q)` searches locations, containers and placed equipment like the Find page of Manage
+  Inventory, and returns each thing's `path` and a link to the floor plan. At most 50 results.
 
 ### Cycle summary
 

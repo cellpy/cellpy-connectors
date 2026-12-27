@@ -31,9 +31,30 @@ class LookupResult(TypedDict):
     data_tag: str
 
 
+class PlaceHit(TypedDict):
+    kind: str
+    name: str
+    detail: str
+    path: str | None
+    location: int | None
+    gone: str
+    exact: bool
+    url: str | None
+    place_url: str | None
+
+
+class PlaceResult(TypedDict):
+    q: str
+    results: list[PlaceHit]
+    more: bool
+    too_short: bool
+    data_tag: str
+
+
 def register_search_tool(server: MCPServer) -> None:
-    """Register ``bb_lookup``, ``bb_search``, in this order."""
+    """Register ``bb_lookup``, ``bb_find_place``, ``bb_search``, in this order."""
     _add_bb_lookup(server)
+    _add_bb_find_place(server)
     _add_bb_search(server)
 
 
@@ -76,6 +97,50 @@ def _add_bb_lookup(server: MCPServer) -> None:
             }
 
         return run_tool("bb_lookup", ctx, {"q": q}, call)
+
+
+def _add_bb_find_place(server: MCPServer) -> None:
+    @server.tool(annotations=READ_ONLY)
+    def bb_find_place(ctx: Context, q: str) -> PlaceResult:
+        """Where in the lab a thing is: a chemical, container, room, shelf or instrument.
+
+        ``q`` is part of a name, lot or label code (2+ characters). ``path`` says where it
+        is, such as "Building 1 / Floor 2 / BatCave / Shelf 3"; null means it has no place
+        yet. ``place_url`` shows the place on the floor plan. ``gone`` is "Retired" or
+        "Disposed" for things no longer in use. ``more``: some matches were left out.
+        """
+
+        def call(client: BatBaseClient) -> PlaceResult:
+            try:
+                payload = client.get("inventory-find", q=q)
+            except ConnectorError as exc:
+                if exc.status_code == 404:
+                    raise ConnectorError("This BatBase cannot search for places yet.", status_code=404) from None
+                raise
+            found = payload if isinstance(payload, dict) else {}
+            return {
+                "q": q,
+                "results": [
+                    {
+                        "kind": str(r.get("kind") or ""),
+                        "name": str(r.get("name") or ""),
+                        "detail": str(r.get("detail") or ""),
+                        "path": r.get("path"),
+                        "location": r.get("location"),
+                        "gone": str(r.get("gone") or ""),
+                        "exact": bool(r.get("exact")),
+                        "url": r.get("url"),
+                        "place_url": r.get("place_url"),
+                    }
+                    for r in found.get("results", [])
+                    if isinstance(r, dict)
+                ],
+                "more": bool(found.get("more")),
+                "too_short": bool(found.get("too_short")),
+                "data_tag": DATA_TAG,
+            }
+
+        return run_tool("bb_find_place", ctx, {"q": q}, call)
 
 
 def _add_bb_search(server: MCPServer) -> None:

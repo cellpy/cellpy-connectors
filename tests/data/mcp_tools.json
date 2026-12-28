@@ -151,7 +151,7 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Cell metadata by id (404 from BatBase if outside membership).",
+    "description": "Cell metadata by id (404 from BatBase if outside membership).\n\n``mass`` is the weight of the whole cell in ``mass_unit``; null when not recorded.\n",
     "input_schema": {
       "properties": {
         "id": {
@@ -178,7 +178,7 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "List electrochemical experiments (tests) by cell, project, batch or campaign code.\n\nFilters narrow what the user may see: a foreign id gives an empty list.\n",
+    "description": "List electrochemical experiments (tests) by cell, project, batch or campaign code.\n\n``processed=true`` lists only tests whose data is in a .cellpy file (what\nbb_get_cycle_summary reads), ``false`` only the others. ``cellpy_status``\ntells how that file stands: current, stale (out of date), settling, never,\nno_raw, queued, running or failed.\nFilters narrow what the user may see: a foreign id gives an empty list.\n",
     "input_schema": {
       "properties": {
         "batch": {
@@ -221,6 +221,17 @@
         "page_size": {
           "default": 20,
           "type": "integer"
+        },
+        "processed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "project": {
           "anyOf": [
@@ -385,7 +396,7 @@
       "read_only_hint": true,
       "title": null
     },
-    "description": "Slurry composition summary.",
+    "description": "What a slurry is made of: materials, solvents, masses and shares.\n\n``composition`` holds the recorded masses (mg), each material's share of the\ndry mass (wt%), planned values (``target_*``) and the solid content calculated\nfrom the masses; ``measured`` holds the measured values. ``not_weighed`` names\nmaterials without a mass; the totals lack them. Null means not recorded.\n",
     "input_schema": {
       "properties": {
         "id": {
@@ -743,6 +754,132 @@
       "required": [
         "q",
         "results",
+        "data_tag"
+      ],
+      "type": "object"
+    },
+    "title": null
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true,
+      "title": null
+    },
+    "description": "Where in the lab a thing is: a chemical, container, room, shelf or instrument.\n\n``q`` is part of a name, lot or label code (2+ characters). ``path`` says where it\nis, such as \"Building 1 / Floor 2 / BatCave / Shelf 3\"; null means it has no place\nyet. ``place_url`` shows the place on the floor plan. ``gone`` is \"Retired\" or\n\"Disposed\" for things no longer in use. ``more``: some matches were left out.\n",
+    "input_schema": {
+      "properties": {
+        "q": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "type": "object"
+    },
+    "name": "bb_find_place",
+    "output_schema": {
+      "$defs": {
+        "PlaceHit": {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "gone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "place_url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "detail",
+            "path",
+            "location",
+            "gone",
+            "exact",
+            "url",
+            "place_url"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "data_tag": {
+          "type": "string"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "q": {
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/PlaceHit"
+          },
+          "type": "array"
+        },
+        "too_short": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "q",
+        "results",
+        "more",
+        "too_short",
         "data_tag"
       ],
       "type": "object"

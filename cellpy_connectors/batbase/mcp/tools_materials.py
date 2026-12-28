@@ -108,18 +108,44 @@ def _add_bb_list_slurries(server: MCPServer) -> None:
         return run_tool("bb_list_slurries", ctx, {"project": project, "page": page}, call)
 
 
+def _measured(row: dict[str, Any]) -> dict[str, Any]:
+    """The slurry's measured properties as numbers (BatBase sends decimals as text)."""
+
+    def number(name: str) -> float | None:
+        value = row.get(name)
+        return None if value is None else float(value)
+
+    return {
+        "solid_content": number("solid_content"),
+        "solid_content_unit": "wt%",
+        "density": number("density"),
+        "density_unit": "g/cm³",
+    }
+
+
 def _add_bb_get_slurry(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_get_slurry(ctx: Context, id: int) -> dict[str, Any]:
-        """Slurry composition summary."""
+        """What a slurry is made of: materials, solvents, masses and shares.
+
+        ``composition`` holds the recorded masses (mg), each material's share of the
+        dry mass (wt%), planned values (``target_*``) and the solid content calculated
+        from the masses; ``measured`` holds the measured values. ``not_weighed`` names
+        materials without a mass; the totals lack them. Null means not recorded.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             row = client.get(f"slurry/{id}")
             project = project_ref(row)
+            composition = row.get("composition")
+            note = {} if composition else {"note": "This BatBase does not give the composition of a slurry yet."}
             return {
                 "id": entity_id(row),
                 "name": row.get("name"),
                 "project": project,
+                "composition": composition,
+                "measured": _measured(row),
+                **note,
                 "data_tag": DATA_TAG,
                 "row": {
                     "id": entity_id(row),

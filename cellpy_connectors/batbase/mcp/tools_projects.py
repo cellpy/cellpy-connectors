@@ -148,7 +148,10 @@ def _add_bb_find_cells(server: MCPServer) -> None:
 def _add_bb_get_cell(server: MCPServer) -> None:
     @server.tool(annotations=READ_ONLY)
     def bb_get_cell(ctx: Context, id: int) -> dict[str, Any]:
-        """Cell metadata by id (404 from BatBase if outside membership)."""
+        """Cell metadata by id (404 from BatBase if outside membership).
+
+        ``mass`` is the weight of the whole cell in ``mass_unit``; null when not recorded.
+        """
 
         def call(client: BatBaseClient) -> dict[str, Any]:
             row = client.get(f"cell/{id}")
@@ -158,6 +161,8 @@ def _add_bb_get_cell(server: MCPServer) -> None:
                 "serial_number": row.get("serial_number"),
                 "project": project_ref(row),
                 "cell_type": row.get("cell_type"),
+                "mass": row.get("mass"),
+                "mass_unit": "g",  # BatBase stores Cell.mass in grams
                 "awaiting_review": bool(row.get("awaiting_review")),
                 "data_tag": DATA_TAG,
             }

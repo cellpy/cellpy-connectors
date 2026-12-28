@@ -60,3 +60,9 @@ resource link (few clients can read one from code).
 
 **Alternatives rejected:** mount inside WSGI; extend cellpy-mcp; combined
 ops+user server; OAuth 2.1 discovery (deferred to v1).
+
+**Wish list (0.12.0):** `bb_get_cell` mass, `bb_list_tests(processed=)`,
+`bb_get_slurry` composition and `bb_find_place`. A tool that asks an older
+BatBase must not give a wrong answer: an unknown filter is ignored by BatBase,
+so `bb_list_tests` raises when the rows lack `has_cellpy`; a missing
+`composition` gets a `note`, since null alone would read as an empty slurry.

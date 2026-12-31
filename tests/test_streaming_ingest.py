@@ -478,8 +478,14 @@ def test_a_single_empty_raw_file_still_fails_in_cellpy(raws, empty_raw, tmp_path
     result, client = _process(raws, target, {"mode": "create", "manifest_uris": _uris([empty_raw])})
 
     assert result.error is not None
-    # cellpy 2.2 / 2.3, and 2.4
-    assert result.error.startswith(("OSError: Could not read any data from ", "LoaderError: pec_csv: no data rows in "))
+    # cellpy 2.2 / 2.3, 2.4, and 2.5
+    assert result.error.startswith(
+        (
+            "OSError: Could not read any data from ",
+            "LoaderError: pec_csv: no data rows in ",
+            "EmptyRawFile: pec_csv: no data rows in ",
+        )
+    )
     assert result.skipped_raw == []
     assert client.posted == []
 
